@@ -664,6 +664,49 @@ class SampleDataFrameTest extends ScalaDataFrameSuiteBase {
     assert(lengths.contains("expected 20 rows, result has 3 rows"))
   }
 
+  test("maxErrors must be at least 1") {
+    intercept[IllegalArgumentException](DataFrameEqualityOptions(maxErrors = Some(0)))
+    intercept[IllegalArgumentException](DataFrameEqualityOptions().withMaxErrors(-1))
+  }
+
+  test("unordered tolerance pairs rows by exact columns first") {
+    // Sorting by v first would pair (1.0, 2) with (1.0, 1).
+    val expected = spark.sql(
+      "SELECT * FROM VALUES (1.0D, 2), (1.0001D, 1) AS t(v, id)")
+    val result = spark.sql(
+      "SELECT * FROM VALUES (1.0001D, 2), (1.0D, 1) AS t(v, id)")
+    assertDataFrameEquals(expected, result,
+      DataFrameEqualityOptions(tol = 0.01, checkRowOrder = false))
+  }
+
+  test("unordered tolerance with rows that tie on every sortable column") {
+    val expected = spark.sql("SELECT * FROM VALUES " +
+      "(1, map('a', 1.0D)), (1, map('b', 2.0D)) AS t(id, m)")
+    val result = spark.sql("SELECT * FROM VALUES " +
+      "(1, map('b', 2.001D)), (1, map('a', 1.001D)) AS t(id, m)")
+    assertDataFrameEquals(expected, result,
+      DataFrameEqualityOptions(tol = 0.01, checkRowOrder = false))
+  }
+
+  test("ignoreColumnType compares numeric columns as numbers") {
+    val ints = spark.sql("SELECT 10000000 AS a, CAST(1.50 AS DECIMAL(10, 2)) AS b")
+    val doubles = spark.sql("SELECT 1.0E7D AS a, 1.5D AS b")
+    assertDataFrameEquals(ints, doubles, DataFrameEqualityOptions(ignoreColumnType = true))
+    // Tolerances still apply.
+    assertDataFrameEquals(ints, spark.sql("SELECT 10000000.001D AS a, 1.5001D AS b"),
+      DataFrameEqualityOptions(ignoreColumnType = true, tol = 0.01))
+    // Non numeric columns are compared by their string form.
+    assertDataFrameEquals(spark.sql("SELECT 1 AS a"), spark.sql("SELECT '1' AS a"),
+      DataFrameEqualityOptions(ignoreColumnType = true))
+  }
+
+  test("unordered exact comparison ignores map entry order") {
+    val expected = spark.sql("SELECT map('a', 1, 'b', 2) AS m, 1 AS id")
+    val result = spark.sql("SELECT map('b', 2, 'a', 1) AS m, 1 AS id")
+    assertDataFrameEquals(expected, result, DataFrameEqualityOptions(checkRowOrder = false))
+    assertDataFrameNoOrderEquals(expected, result)
+  }
+
   test("unordered failure message lists the differing rows") {
     import sqlContext.implicits._
     val expected = Seq(("a", 1), ("b", 2), ("b", 2)).toDF("k", "v")
