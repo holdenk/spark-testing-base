@@ -747,10 +747,13 @@ class SampleDataFrameTest extends ScalaDataFrameSuiteBase {
   }
 
   test("unordered comparisons with nested maps, odd names and clashing columns") {
-    val nested = spark.sql(
-      "SELECT map('outer', map('b', 2, 'a', 1)) AS m, named_struct('o''clock', map('k', 1)) AS s")
-    val reordered = spark.sql(
-      "SELECT map('outer', map('a', 1, 'b', 2)) AS m, named_struct('o''clock', map('k', 1)) AS s")
+    // Build the struct with the DataFrame API: in Spark SQL 'o''clock' is two
+    // adjacent literals, which concatenate to "oclock".
+    def withOddName(sql: String): DataFrame = spark.sql(sql)
+      .select(col("m"), struct(col("k").as("o'clock")).as("s"))
+    val nested = withOddName("SELECT map('outer', map('b', 2, 'a', 1)) AS m, map('k', 1) AS k")
+    val reordered = withOddName("SELECT map('outer', map('a', 1, 'b', 2)) AS m, map('k', 1) AS k")
+    assert(nested.schema("s").dataType.asInstanceOf[StructType].fieldNames.toSeq === Seq("o'clock"))
     assertDataFrameNoOrderEquals(nested, reordered)
     val clashing = spark.sql("SELECT 1.0D AS __sort_key_0, 2 AS id")
     assertDataFrameEquals(clashing, clashing,
