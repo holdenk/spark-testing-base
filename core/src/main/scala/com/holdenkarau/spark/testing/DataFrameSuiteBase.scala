@@ -282,7 +282,11 @@ trait DataFrameSuiteBaseLike extends SparkContextProvider
    * Compares if two [[DataFrame]]s are equal using the given options.
    *
    * @param customShow unit function to customize the '''show''' method
-   *                   when dataframes are not equal.
+   *                   when dataframes are not equal. It is called with the
+   *                   differing rows when rows are compared in order or with a
+   *                   tolerance. Exact unordered comparisons (checkRowOrder =
+   *                   false, no tolerance) list the differing rows in the
+   *                   failure message instead.
    */
   def assertDataFrameEquals(expected: DataFrame, result: DataFrame,
                             options: DataFrameEqualityOptions,
@@ -343,6 +347,14 @@ trait DataFrameSuiteBaseLike extends SparkContextProvider
     def bothNumeric(i: Int): Boolean =
       i < expectedFields.length && i < resultFields.length &&
         isNumeric(expectedFields(i).dataType) && isNumeric(resultFields(i).dataType)
+    def isFractional(dataType: DataType): Boolean = dataType match {
+      case FloatType | DoubleType | _: DecimalType => true
+      case _ => false
+    }
+    // When either side of a pair is fractional, drop trailing zeros on both
+    // sides so 1.0 (double) and "1.0" or "1" (string) compare equal.
+    def stripZeros(i: Int): Boolean =
+      Seq(expectedFields, resultFields).exists(fs => i < fs.length && isFractional(fs(i).dataType))
     def align(df: DataFrame): DataFrame = df.select(df.schema.fields.zipWithIndex.map {
       case (f, i) =>
         val c = col(quote(f.name))
@@ -350,14 +362,10 @@ trait DataFrameSuiteBaseLike extends SparkContextProvider
           c.cast(DoubleType)
         } else {
           val asString = c.cast(StringType)
-          f.dataType match {
-            // Drop trailing zeros so 1 (int) and 1.0 (double) compare equal.
-            case FloatType | DoubleType | _: DecimalType =>
-              regexp_replace(asString, "\\.0+$", "")
-            case _ => asString
-          }
+          if (stripZeros(i)) regexp_replace(asString, "\\.0+$", "") else asString
         }
-        aligned.as(f.name)
+        // Keep the metadata, only the types should be ignored.
+        aligned.as(f.name, f.metadata)
     }: _*)
     (align(expected), align(result))
   }
@@ -373,14 +381,26 @@ trait DataFrameSuiteBaseLike extends SparkContextProvider
   private[testing] def sortForComparison(
       df: DataFrame, options: DataFrameEqualityOptions): DataFrame = {
     import SchemaComparison._
-    val (inexact, exact) = df.schema.fields
-      .filterNot(f => containsUserDefined(f.dataType))
-      .partition(f => containsInexact(f.dataType, options))
-    val keys = (exact ++ inexact).map { f =>
-      val c = col(quote(f.name))
-      (if (isOrderable(f.dataType)) c else c.cast(StringType)).asc_nulls_first
+    val (inexact, exact) = df.schema.fields.zipWithIndex
+      .filterNot { case (f, _) => containsUserDefined(f.dataType) }
+      .partition { case (f, _) => containsInexact(f.dataType, options) }
+    val sortColumns = exact ++ inexact
+    if (sortColumns.isEmpty) {
+      df
+    } else {
+      // Sort on a copy of each column with its maps turned into sorted entry
+      // arrays, so the order of map entries does not change the order of rows.
+      val keyName = (i: Int) => s"__sort_key_$i"
+      val withKeys = df.selectExpr(df.columns.map(quote) ++ sortColumns.map { case (f, i) =>
+        s"${withoutMaps(f.dataType, quote(f.name))} AS ${quote(keyName(i))}"
+      }: _*)
+      val keys = sortColumns.map { case (_, i) =>
+        val key = col(quote(keyName(i)))
+        val keyType = withKeys.schema(keyName(i)).dataType
+        (if (isOrderable(keyType)) key else key.cast(StringType)).asc_nulls_first
+      }
+      withKeys.sort(keys: _*).select(df.columns.map(c => col(quote(c))): _*)
     }
-    if (keys.isEmpty) df else df.sort(keys: _*)
   }
 
   /**
@@ -617,42 +637,37 @@ Columns aren't equal
     */
   private[testing] def convertMapToArrayStruct(df: DataFrame): DataFrame = {
     import SchemaComparison.quote
-    // Sort the entries (when possible) so equal maps compare equal whatever
-    // order their entries are in.
-    def entries(mapType: MapType, ref: String): String = {
-      val zipped = s"arrays_zip(map_keys($ref), map_values($ref))"
-      if (SchemaComparison.isOrderable(mapType.keyType) &&
-          SchemaComparison.isOrderable(mapType.valueType)) s"array_sort($zipped)"
-      else zipped
-    }
-    def buildExpr(dataType: DataType, colName: String): String = dataType match {
-      case m: MapType =>
-        s"${entries(m, colName)} AS $colName"
-      case StructType(fields) =>
-        val inner = fields.map { f =>
-          s"'${f.name}', ${buildExpr(f.dataType, s"$colName.${quote(f.name)}").replaceAll(" AS .*", "")}"
-        }.mkString(", ")
-        s"named_struct($inner) AS $colName"
-      case ArrayType(elementType, _) =>
-        elementType match {
-          case m: MapType =>
-            s"flatten(transform($colName, x -> ${entries(m, "x")})) AS $colName"
-          case StructType(fields) =>
-            val structExpr =
-              fields.map(f =>
-                s"'${f.name}', ${buildExpr(f.dataType, s"x.${quote(f.name)}").replaceAll(" AS .*", "")}"
-              ).mkString(", ")
-            s"transform($colName, x -> named_struct($structExpr)) AS $colName"
-          case _ =>
-            val inner = buildExpr(elementType, "x").replaceAll(" AS .*", "")
-            s"transform($colName, x -> $inner) AS $colName"
-        }
-      case _ =>
-        s"$colName"
-    }
+    df.selectExpr(df.schema.fields.map { f =>
+      s"${withoutMaps(f.dataType, quote(f.name))} AS ${quote(f.name)}"
+    }: _*)
+  }
 
-    val exprs = df.schema.fields.map(f => buildExpr(f.dataType, quote(f.name)))
-    df.selectExpr(exprs: _*)
+  /**
+   * A SQL expression for the value at `ref` with every map (also inside
+   * structs and arrays) turned into an array of (key, value) structs. The
+   * entries are sorted when possible, so equal maps give equal arrays whatever
+   * order their entries are in.
+   */
+  private def withoutMaps(dataType: DataType, ref: String): String = {
+    import SchemaComparison.{isOrderable, quote}
+    // Lambda variables get a new name per nesting level so they do not shadow.
+    def expr(dataType: DataType, ref: String, depth: Int): String = dataType match {
+      case m: MapType =>
+        val zipped = s"arrays_zip(map_keys($ref), map_values($ref))"
+        if (isOrderable(m.keyType) && isOrderable(m.valueType)) s"array_sort($zipped)"
+        else zipped
+      case StructType(fields) =>
+        fields.map { f =>
+          s"'${f.name}', ${expr(f.dataType, s"$ref.${quote(f.name)}", depth)}"
+        }.mkString("named_struct(", ", ", ")")
+      case ArrayType(elementType, _) =>
+        val x = s"x$depth"
+        // One element per original element: flattening the entries of an
+        // array of maps would make [{a, b}] equal to [{a}, {b}].
+        s"transform($ref, $x -> ${expr(elementType, x, depth + 1)})"
+      case _ => ref
+    }
+    expr(dataType, ref, 0)
   }
 
   /**

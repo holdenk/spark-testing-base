@@ -102,6 +102,13 @@ class SQLTestCase(SparkTestingBaseReuse):
                     and isinstance(e_fields[i].dataType, NumericType)
                     and isinstance(r_fields[i].dataType, NumericType))
 
+        def strip_zeros(i):
+            # When either side of a pair is fractional, drop trailing zeros on
+            # both sides so 1.0 (double) and "1.0" or "1" (string) are equal.
+            return any(i < len(fields)
+                       and isinstance(fields[i].dataType, (FloatType, DoubleType, DecimalType))
+                       for fields in (e_fields, r_fields))
+
         def align(df):
             columns = []
             for i, field in enumerate(df.schema.fields):
@@ -110,10 +117,10 @@ class SQLTestCase(SparkTestingBaseReuse):
                     c = c.cast("double")
                 else:
                     c = c.cast("string")
-                    if isinstance(field.dataType, (FloatType, DoubleType, DecimalType)):
-                        # Drop trailing zeros so 1 (int) and 1.0 (double) are equal.
+                    if strip_zeros(i):
                         c = regexp_replace(c, r"\.0+$", "")
-                columns.append(c.alias(field.name))
+                # Keep the metadata, only the types should be ignored.
+                columns.append(c.alias(field.name, metadata=field.metadata))
             return df.select(*columns)
 
         return align(expected), align(result)

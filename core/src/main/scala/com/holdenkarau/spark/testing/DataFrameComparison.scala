@@ -129,7 +129,14 @@ object RowComparison {
     } else if (java.lang.Double.isInfinite(expected) || java.lang.Double.isInfinite(actual)) {
       expected == actual
     } else {
-      abs(expected - actual) <= tol + rtol * abs(expected)
+      val diff = abs(expected - actual)
+      if (java.lang.Double.isInfinite(diff)) {
+        // Both values are finite but their difference overflows, so compare
+        // halves to avoid inf <= inf passing.
+        abs(expected / 2 - actual / 2) <= tol / 2 + rtol * (abs(expected) / 2)
+      } else {
+        diff <= tol + rtol * abs(expected)
+      }
     }
   }
 
@@ -241,7 +248,8 @@ object RowComparison {
   def formatDiff(diffs: Seq[RowDiff], numUnequal: Long, totalRows: Long,
                  fieldNames: Seq[String], options: DataFrameEqualityOptions): String = {
     val percent = if (totalRows == 0) 0.0 else numUnequal * 100.0 / totalRows
-    val header = f"$numUnequal of $totalRows rows differ ($percent%.5f %%)" +
+    val formattedPercent = String.format(java.util.Locale.ROOT, "%.5f", Double.box(percent))
+    val header = s"$numUnequal of $totalRows rows differ ($formattedPercent %)" +
       (if (diffs.size < numUnequal) s", showing the first ${diffs.size}" else "")
 
     def fieldName(idx: Int) = if (idx < fieldNames.size) fieldNames(idx) else s"_$idx"
@@ -335,8 +343,13 @@ object SchemaComparison {
       val e = expected.lift(idx)
       val a = actual.lift(idx)
       val marker = if (e == a) "  " else "! "
-      s"$marker$idx: expected=${e.map(_.toString).getOrElse("<missing>")}, " +
-        s"actual=${a.map(_.toString).getOrElse("<missing>")}"
+      // StructField.toString leaves out metadata (also of nested fields), so
+      // show the JSON form when that is the only visible difference.
+      val sameText = e != a && e.map(_.toString) == a.map(_.toString)
+      def render(f: Option[StructField]): String = f.map { field =>
+        if (sameText) StructType(Seq(field)).json else field.toString
+      }.getOrElse("<missing>")
+      s"$marker$idx: expected=${render(e)}, actual=${render(a)}"
     }
     ("Schemas differ:" +: lines).mkString("\n")
   }

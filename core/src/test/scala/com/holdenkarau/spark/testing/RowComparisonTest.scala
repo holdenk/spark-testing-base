@@ -77,6 +77,12 @@ class RowComparisonTest extends AnyFunSuite {
     assert(same(0.0, -0.0))
   }
 
+  test("differences that overflow are not treated as equal") {
+    assert(!same(Double.MaxValue, -Double.MaxValue, rtol = 1.5))
+    assert(same(Double.MaxValue, -Double.MaxValue, rtol = 2.0))
+    assert(!same(Double.MaxValue, -Double.MaxValue, tol = Double.MaxValue))
+  }
+
   test("floats are widened before subtracting") {
     assert(same(1.1f, 1.2f, tol = 0.2))
     assert(!same(1.1f, 1.2f, tol = 0.05))
@@ -179,6 +185,14 @@ class RowComparisonTest extends AnyFunSuite {
       SchemaComparison.normalize(ba, false, true, false))
     assert(SchemaComparison.normalize(ab, false, false, true) ===
       SchemaComparison.normalize(xy, false, false, true))
+  }
+
+  test("schema differences show metadata when it is the only difference") {
+    val plain = StructField("a", IntegerType)
+    val commented = plain.withComment("a comment")
+    val message = SchemaComparison.describeDifferences(List(plain), List(commented))
+    assert(message.contains("! 0:"))
+    assert(message.contains("a comment"))
   }
 
   test("orderable types") {

@@ -50,7 +50,12 @@ def compare_floats(expected, actual, rtol=0.0, atol=0.0):
         return math.isnan(expected) and math.isnan(actual)
     if math.isinf(expected) or math.isinf(actual):
         return expected == actual
-    return abs(expected - actual) <= atol + rtol * abs(expected)
+    diff = abs(expected - actual)
+    if math.isinf(diff):
+        # Both values are finite but their difference overflows, so compare
+        # halves to avoid inf <= inf passing.
+        return abs(expected / 2 - actual / 2) <= atol / 2 + rtol * (abs(expected) / 2)
+    return diff <= atol + rtol * abs(expected)
 
 
 def compare_decimals(expected, actual, rtol=0.0, atol=0.0):
@@ -361,11 +366,16 @@ def describe_schema_differences(expected_fields, actual_fields):
         e = expected_fields[i] if i < len(expected_fields) else None
         a = actual_fields[i] if i < len(actual_fields) else None
         marker = "  " if e == a else "! "
-        lines.append(
-            "%s%d: expected=%s, actual=%s"
-            % (marker, i, e if e is not None else "<missing>",
-               a if a is not None else "<missing>")
-        )
+        # A StructField's str leaves out metadata (also of nested fields), so
+        # show the JSON form when that is the only visible difference.
+        same_text = e != a and str(e) == str(a)
+
+        def render(f):
+            if f is None:
+                return "<missing>"
+            return f.json() if same_text else str(f)
+
+        lines.append("%s%d: expected=%s, actual=%s" % (marker, i, render(e), render(a)))
     return "\n".join(lines)
 
 

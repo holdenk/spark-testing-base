@@ -186,6 +186,9 @@ class SimpleSQLTest(SQLTestCase):
         self.assertDataFrameEqual(self.session.sql("SELECT 1 AS a"),
                                   self.session.sql("SELECT '1' AS a"),
                                   ignoreColumnType=True)
+        self.assertDataFrameEqual(self.session.sql("SELECT 1.0D AS a"),
+                                  self.session.sql("SELECT '1.0' AS a"),
+                                  ignoreColumnType=True)
 
     def test_unordered_tolerance_pairs_by_exact_columns(self):
         expected = self._df([(1.0, 2), (1.0001, 1)], "v double, id int")

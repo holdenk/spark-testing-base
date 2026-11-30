@@ -480,12 +480,16 @@ class SampleDataFrameTest extends ScalaDataFrameSuiteBase {
     ),
     StructField(
       "arrayMap",
+      // One entries array per map, so maps in an array stay apart.
       ArrayType(
-        StructType(Seq(
-          StructField("0", StringType, nullable = true),
-          StructField("1", IntegerType, nullable = true)
-        )),
-        containsNull = false
+        ArrayType(
+          StructType(Seq(
+            StructField("0", StringType, nullable = true),
+            StructField("1", IntegerType, nullable = true)
+          )),
+          containsNull = false
+        ),
+        containsNull = true
       ),
       nullable = true
       )
@@ -697,6 +701,28 @@ class SampleDataFrameTest extends ScalaDataFrameSuiteBase {
       DataFrameEqualityOptions(ignoreColumnType = true, tol = 0.01))
     // Non numeric columns are compared by their string form.
     assertDataFrameEquals(spark.sql("SELECT 1 AS a"), spark.sql("SELECT '1' AS a"),
+      DataFrameEqualityOptions(ignoreColumnType = true))
+  }
+
+  test("unordered tolerance pairs rows whatever the order of map entries") {
+    val expected = spark.sql("SELECT * FROM VALUES " +
+      "(1, map('a', 1, 'z', 2), 1.0D), (1, map('b', 1, 'y', 2), 2.0D) AS t(id, m, v)")
+    val result = spark.sql("SELECT * FROM VALUES " +
+      "(1, map('y', 2, 'b', 1), 2.001D), (1, map('z', 2, 'a', 1), 1.001D) AS t(id, m, v)")
+    assertDataFrameEquals(expected, result,
+      DataFrameEqualityOptions(tol = 0.01, checkRowOrder = false))
+  }
+
+  test("unordered exact comparison keeps the maps of an array of maps apart") {
+    val oneMap = spark.sql("SELECT array(map('a', 1, 'b', 2)) AS arr")
+    val twoMaps = spark.sql("SELECT array(map('a', 1), map('b', 2)) AS arr")
+    intercept[org.scalatest.exceptions.TestFailedException] {
+      assertDataFrameNoOrderEquals(oneMap, twoMaps)
+    }
+  }
+
+  test("ignoreColumnType matches a double with its string form") {
+    assertDataFrameEquals(spark.sql("SELECT 1.0D AS a"), spark.sql("SELECT '1.0' AS a"),
       DataFrameEqualityOptions(ignoreColumnType = true))
   }
 
