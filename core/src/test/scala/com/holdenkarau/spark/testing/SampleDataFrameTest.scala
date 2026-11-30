@@ -668,6 +668,15 @@ class SampleDataFrameTest extends ScalaDataFrameSuiteBase {
     assert(lengths.contains("expected 20 rows, result has 3 rows"))
   }
 
+  test("existing calls with an untyped customShow lambda still compile") {
+    import sqlContext.implicits._
+    val df = Seq(1, 2).toDF("v")
+    // Overloaded with the DataFrameEqualityOptions variant, so this checks
+    // that the lambda's parameter type is still inferred.
+    assertDataFrameEquals(df, df, _.show(false))
+    assertDataFrameApproximateEquals(df, df, 0.1, java.time.Duration.ZERO, _.show(false))
+  }
+
   test("maxErrors must be at least 1") {
     intercept[IllegalArgumentException](DataFrameEqualityOptions(maxErrors = Some(0)))
     intercept[IllegalArgumentException](DataFrameEqualityOptions().withMaxErrors(-1))

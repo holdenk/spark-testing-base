@@ -99,6 +99,13 @@ class ToleranceTest(unittest.TestCase):
         self.assertIn("! 0:", message)
         self.assertIn("a comment", message)
 
+    def test_mixed_numbers_use_tolerance(self):
+        self.assertTrue(comparison.compare_vals(1, 1.05, atol=0.1))
+        self.assertTrue(comparison.compare_vals(1.05, 1, atol=0.1))
+        self.assertFalse(comparison.compare_vals(1, 1.5, atol=0.1))
+        self.assertFalse(comparison.compare_vals(1, NAN, atol=10.0))
+        self.assertTrue(comparison.compare_vals(1, Decimal("1.05"), atol=0.1))
+
     def test_ints_are_exact(self):
         self.assertFalse(comparison.compare_vals(1, 2, atol=10))
 
@@ -128,6 +135,12 @@ class StructuralTest(unittest.TestCase):
 
 
 class RowListTest(unittest.TestCase):
+
+    def test_unordered_tuples_and_lists(self):
+        rows = [Row(x=(1,)), Row(x=[1])]
+        unequal, _, _ = comparison.compare_row_lists(
+            rows, list(reversed(rows)), check_row_order=False)
+        self.assertEqual(unequal, 0)
 
     def test_merge_walk_reports_only_missing_rows(self):
         expected = [Row(a=i) for i in range(10)]

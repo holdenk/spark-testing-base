@@ -143,6 +143,13 @@ class SimpleSQLTest(SQLTestCase):
                       str(ctx.exception))
         self.assertIn("\nmissing from actual: Row(i=2, d=nan)", str(ctx.exception))
 
+    def test_list_of_rows_with_mixed_numbers(self):
+        df = self._df([(1.0001,)], "d double")
+        self.assertDataFrameEqual([Row(d=1)], df, atol=0.01)
+        self.assertDataFrameEqual(df, [Row(d=1)], atol=0.01)
+        with self.assertRaises(AssertionError):
+            self.assertDataFrameEqual([Row(d=1)], df)
+
     def test_list_of_rows(self):
         df = self._df([(1, "a")], "i int, s string")
         self.assertDataFrameEqual([Row(i=1, s="a")], df)

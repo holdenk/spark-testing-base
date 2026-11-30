@@ -73,6 +73,11 @@ def compare_vals(expected, actual, rtol=0.0, atol=0.0):
         return expected is None and actual is None
     if isinstance(expected, float) and isinstance(actual, float):
         return compare_floats(expected, actual, rtol, atol)
+    if _is_number(expected) and _is_number(actual) and type(expected) is not type(actual):
+        # Mixed numbers, e.g. a hand written Row(v=1) against a double column.
+        if isinstance(expected, float) or isinstance(actual, float):
+            return compare_floats(float(expected), float(actual), rtol, atol)
+        return compare_decimals(Decimal(expected), Decimal(actual), rtol, atol)
     if isinstance(expected, Decimal) and isinstance(actual, Decimal):
         return compare_decimals(expected, actual, rtol, atol)
     # Rows are tuples, as are structs nested inside them.
@@ -93,6 +98,10 @@ def compare_vals(expected, actual, rtol=0.0, atol=0.0):
     ):
         return compare_vals(expected.toPython(), actual.toPython(), rtol, atol)
     return expected == actual
+
+
+def _is_number(value):
+    return isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
 
 
 def compare_sequences(expected, actual, rtol=0.0, atol=0.0):
@@ -134,8 +143,12 @@ def sort_key(value):
         return (4, value.replace(tzinfo=None).isoformat())
     if isinstance(value, datetime.date):
         return (4, value.isoformat())
-    if isinstance(value, (tuple, list)):
+    # Tuples (Rows, structs) and lists (arrays) never compare equal to each
+    # other, so they get different categories.
+    if isinstance(value, tuple):
         return (5, tuple(sort_key(v) for v in value))
+    if isinstance(value, list):
+        return (8, tuple(sort_key(v) for v in value))
     if isinstance(value, dict):
         return (6, tuple(sorted((sort_key(k), sort_key(v)) for k, v in value.items())))
     return (7, type(value).__name__, str(value))
