@@ -494,8 +494,12 @@ class SampleDataFrameTest extends ScalaDataFrameSuiteBase {
       nullable = true
       )
     ))
-   
-    assert(expectedSchema == resultDF.schema)
+
+    // Rebuilt structs become nullable (a null struct stays null), so only
+    // compare the shape of the schema.
+    def shape(schema: StructType) = SchemaComparison.normalize(schema,
+      ignoreNullable = true, ignoreColumnOrder = false, ignoreColumnName = false)
+    assert(shape(expectedSchema) == shape(resultDF.schema))
 
   }
 
@@ -728,6 +732,29 @@ class SampleDataFrameTest extends ScalaDataFrameSuiteBase {
     intercept[org.scalatest.exceptions.TestFailedException] {
       assertDataFrameNoOrderEquals(oneMap, twoMaps)
     }
+  }
+
+  test("unordered exact comparison keeps a null struct apart from a struct of nulls") {
+    val nullStruct = spark.sql(
+      "SELECT CAST(NULL AS STRUCT<x: INT, m: MAP<STRING, INT>>) AS s")
+    val structOfNulls = spark.sql(
+      "SELECT named_struct('x', CAST(NULL AS INT), 'm', CAST(NULL AS MAP<STRING, INT>)) AS s")
+    intercept[org.scalatest.exceptions.TestFailedException] {
+      assertDataFrameEquals(nullStruct, structOfNulls,
+        DataFrameEqualityOptions(checkRowOrder = false, ignoreNullable = true))
+    }
+    assertDataFrameNoOrderEquals(nullStruct, nullStruct)
+  }
+
+  test("unordered comparisons with nested maps, odd names and clashing columns") {
+    val nested = spark.sql(
+      "SELECT map('outer', map('b', 2, 'a', 1)) AS m, named_struct('o''clock', map('k', 1)) AS s")
+    val reordered = spark.sql(
+      "SELECT map('outer', map('a', 1, 'b', 2)) AS m, named_struct('o''clock', map('k', 1)) AS s")
+    assertDataFrameNoOrderEquals(nested, reordered)
+    val clashing = spark.sql("SELECT 1.0D AS __sort_key_0, 2 AS id")
+    assertDataFrameEquals(clashing, clashing,
+      DataFrameEqualityOptions(tol = 0.1, checkRowOrder = false))
   }
 
   test("ignoreColumnType matches a double with its string form") {
