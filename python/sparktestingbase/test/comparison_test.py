@@ -86,6 +86,19 @@ class ToleranceTest(unittest.TestCase):
         self.assertFalse(comparison.compare_vals(Decimal("NaN"), Decimal("1")))
         self.assertTrue(comparison.compare_vals(Decimal("NaN"), Decimal("NaN")))
 
+    def test_overflow(self):
+        big = 1.7976931348623157e308
+        self.assertFalse(comparison.compare_vals(big, -big, rtol=1.5))
+        self.assertTrue(comparison.compare_vals(big, -big, rtol=2.0))
+
+    def test_schema_metadata_difference_is_shown(self):
+        from pyspark.sql.types import IntegerType, StructField
+        plain = StructField("a", IntegerType(), True)
+        commented = StructField("a", IntegerType(), True, {"comment": "a comment"})
+        message = comparison.describe_schema_differences([plain], [commented])
+        self.assertIn("! 0:", message)
+        self.assertIn("a comment", message)
+
     def test_ints_are_exact(self):
         self.assertFalse(comparison.compare_vals(1, 2, atol=10))
 
