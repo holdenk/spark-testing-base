@@ -105,6 +105,9 @@ class ToleranceTest(unittest.TestCase):
         self.assertFalse(comparison.compare_vals(1, 1.5, atol=0.1))
         self.assertFalse(comparison.compare_vals(1, NAN, atol=10.0))
         self.assertTrue(comparison.compare_vals(1, Decimal("1.05"), atol=0.1))
+        # Integers above 2**53 are not rounded to the nearest float.
+        self.assertFalse(comparison.compare_vals(9007199254740993, 9007199254740992.0))
+        self.assertTrue(comparison.compare_vals(9007199254740993, 9007199254740992.0, atol=1))
 
     def test_ints_are_exact(self):
         self.assertFalse(comparison.compare_vals(1, 2, atol=10))

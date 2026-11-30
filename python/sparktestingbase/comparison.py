@@ -75,7 +75,10 @@ def compare_vals(expected, actual, rtol=0.0, atol=0.0):
         return compare_floats(expected, actual, rtol, atol)
     if _is_number(expected) and _is_number(actual) and type(expected) is not type(actual):
         # Mixed numbers, e.g. a hand written Row(v=1) against a double column.
-        if isinstance(expected, float) or isinstance(actual, float):
+        # Compare as Decimals, which hold ints and floats exactly (float(int)
+        # rounds above 2**53), unless a float is NaN or infinite.
+        floats = [v for v in (expected, actual) if isinstance(v, float)]
+        if any(math.isnan(v) or math.isinf(v) for v in floats):
             return compare_floats(float(expected), float(actual), rtol, atol)
         return compare_decimals(Decimal(expected), Decimal(actual), rtol, atol)
     if isinstance(expected, Decimal) and isinstance(actual, Decimal):
