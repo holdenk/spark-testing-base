@@ -122,9 +122,26 @@ class RowListTest(unittest.TestCase):
         unequal, total, diffs = comparison.compare_row_lists(
             expected, actual, check_row_order=False)
         self.assertEqual(unequal, 1)
-        self.assertEqual(total, 10)
+        self.assertEqual(total, 19)  # rows on both sides
         self.assertEqual(diffs[0][1], Row(a=3))
         self.assertIsNone(diffs[0][2])
+
+    def test_unordered_tolerance_sorts_exact_fields_first(self):
+        expected = [Row(v=1.0, id=2), Row(v=1.0001, id=1)]
+        actual = [Row(v=1.0001, id=2), Row(v=1.0, id=1)]
+        unequal, _, _ = comparison.compare_row_lists(
+            expected, actual, check_row_order=False, atol=0.01)
+        self.assertEqual(unequal, 0)
+
+    def test_unmatched_header(self):
+        expected = [Row(a=1, b="a"), Row(a=2, b="b")]
+        actual = [Row(a=1, b="x")]
+        unequal, total, diffs = comparison.compare_row_lists(
+            expected, actual, check_row_order=False)
+        message = comparison.format_diff(diffs, unequal, total, unmatched=True)
+        self.assertIn("3 of 3 rows (expected and actual together) have no match", message)
+        self.assertIn("\nunexpected in actual: Row(a=1, b='x')", message)
+        self.assertIn("\nmissing from actual: Row(a=2, b='b')", message)
 
     def test_max_errors_and_format(self):
         expected = [Row(a=i, b="x") for i in range(20)]

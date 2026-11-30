@@ -40,15 +40,19 @@ import scala.math.abs
  *                          relative to the expected value. Two finite values are equal
  *                          when `|expected - actual| <= tol + rtol * |expected|`.
  * @param tolTimestamp      tolerance for timestamp, Instant and LocalDateTime values.
- * @param checkRowOrder     when false, rows are compared ignoring their order.
+ * @param checkRowOrder     when false, rows are compared ignoring their order. With a
+ *                          tolerance both sides are sorted and compared in order,
+ *                          columns compared exactly first, so rows that only differ in
+ *                          tolerant values can still be mis-paired.
  * @param ignoreNullable    ignore nullability (including nested containsNull and
  *                          valueContainsNull) when comparing schemas.
  * @param ignoreColumnOrder match columns by name rather than by position.
  * @param ignoreColumnName  match columns by position, ignoring their names.
- * @param ignoreColumnType  compare the string representation of every column, so
- *                          e.g. an int column of 1 equals a double column of 1.0.
- * @param maxErrors         maximum number of differing rows to report, defaults to
- *                          `maxUnequalRowsToShow`.
+ * @param ignoreColumnType  columns that are numeric on both sides are compared as
+ *                          doubles (so an int 1 equals a double 1.0, and tolerances
+ *                          apply), other columns by their string representation.
+ * @param maxErrors         maximum number of differing rows to report (at least 1),
+ *                          defaults to `maxUnequalRowsToShow`.
  * @param showOnlyDiff      only show the differing fields of each differing row in
  *                          the failure message.
  *
@@ -66,6 +70,9 @@ case class DataFrameEqualityOptions(
     ignoreColumnType: Boolean = false,
     maxErrors: Option[Int] = None,
     showOnlyDiff: Boolean = false) {
+
+  require(maxErrors.forall(_ > 0),
+    s"maxErrors must be at least 1, got ${maxErrors.getOrElse(0)}")
 
   // Builder style helpers, mostly for Java users who can not use named arguments.
   def withTol(tol: Double): DataFrameEqualityOptions = copy(tol = tol)
@@ -347,6 +354,39 @@ object SchemaComparison {
     // columns out of the sort key, which only makes pairing less precise.
     case other if isUserDefined(other) => false
     case other => !Set("variant", "interval", "calendarinterval").contains(other.typeName)
+  }
+
+  /** Whether this type, or a type nested in it, is a user defined type. */
+  def containsUserDefined(dataType: DataType): Boolean = dataType match {
+    case StructType(fields) => fields.exists(f => containsUserDefined(f.dataType))
+    case ArrayType(elementType, _) => containsUserDefined(elementType)
+    case MapType(keyType, valueType, _) =>
+      containsUserDefined(keyType) || containsUserDefined(valueType)
+    case other => isUserDefined(other)
+  }
+
+  /**
+   * Whether values of this type (or nested in it) are compared with a
+   * tolerance under these options, so their sort order is not reliable for
+   * pairing rows.
+   */
+  def containsInexact(dataType: DataType, options: DataFrameEqualityOptions): Boolean =
+    dataType match {
+      case FloatType | DoubleType | _: DecimalType => options.tol != 0.0 || options.rtol != 0.0
+      case TimestampType => !options.tolTimestamp.isZero
+      case StructType(fields) => fields.exists(f => containsInexact(f.dataType, options))
+      case ArrayType(elementType, _) => containsInexact(elementType, options)
+      case MapType(keyType, valueType, _) =>
+        containsInexact(keyType, options) || containsInexact(valueType, options)
+      // TimestampNTZType only exists in Spark 3.4+.
+      case other => other.typeName == "timestamp_ntz" && !options.tolTimestamp.isZero
+    }
+
+  /** Numeric types, which ignoreColumnType compares as doubles. */
+  def isNumeric(dataType: DataType): Boolean = dataType match {
+    case ByteType | ShortType | IntegerType | LongType | FloatType | DoubleType => true
+    case _: DecimalType => true
+    case _ => false
   }
 
   private def isUserDefined(dataType: DataType): Boolean = {

@@ -136,6 +136,37 @@ def sort_key(value):
     return (7, type(value).__name__, str(value))
 
 
+def _contains_inexact(value):
+    """Whether a (nested) value holds floats or Decimals."""
+    if isinstance(value, (float, Decimal)):
+        return True
+    if isinstance(value, (tuple, list)):
+        return any(_contains_inexact(v) for v in value)
+    if isinstance(value, dict):
+        return any(_contains_inexact(k) or _contains_inexact(v) for k, v in value.items())
+    return False
+
+
+def _row_sort_key(rows, rtol, atol):
+    """A sort key for rows that puts the fields compared exactly first.
+
+    With a tolerance, values that are equal within tolerance can sort in a
+    different order, so pairing rows by fields that are compared exactly is
+    more reliable.
+    """
+    if not rtol and not atol:
+        return sort_key
+    width = max((len(r) for r in rows), default=0)
+    inexact = [i for i in range(width)
+               if any(i < len(r) and _contains_inexact(r[i]) for r in rows)]
+    order = [i for i in range(width) if i not in inexact] + inexact
+
+    def key(row):
+        return tuple(sort_key(row[i]) if i < len(row) else (0,) for i in order)
+
+    return key
+
+
 def _render(value):
     if isinstance(value, tuple) and hasattr(value, "__fields__"):
         return str(value)
@@ -149,24 +180,35 @@ def _field_names(row):
         return None
 
 
-def format_diff(diffs, num_unequal, total_rows, show_only_diff=False, rtol=0.0, atol=0.0):
+def format_diff(diffs, num_unequal, total_rows, show_only_diff=False, rtol=0.0, atol=0.0,
+                unmatched=False):
     """Describe differing rows for a failure message.
 
     :param diffs: list of (index, expected_row_or_None, actual_row_or_None).
     :param num_unequal: total number of differing rows.
     :param total_rows: total number of rows compared.
+    :param unmatched: rows were matched up ignoring order and the two sides
+        have different lengths, so ``num_unequal`` and ``total_rows`` count
+        rows from both sides.
     """
     percent = (num_unequal * 100.0 / total_rows) if total_rows else 0.0
-    header = "%d of %d rows differ (%.5f %%)" % (num_unequal, total_rows, percent)
+    if unmatched:
+        header = "%d of %d rows (expected and actual together) have no match (%.5f %%)" % (
+            num_unequal, total_rows, percent)
+    else:
+        header = "%d of %d rows differ (%.5f %%)" % (num_unequal, total_rows, percent)
     if len(diffs) < num_unequal:
         header += ", showing the first %d" % len(diffs)
     lines = [header]
     for index, expected, actual in diffs:
+        # Without a pairing the index is a position after sorting, which means
+        # nothing to the reader, so leave it out.
+        where = "" if unmatched else "Row %d: " % index
         if expected is None:
-            lines.append("Row %d: unexpected in actual: %s" % (index, _render(actual)))
+            lines.append("%sunexpected in actual: %s" % (where, _render(actual)))
             continue
         if actual is None:
-            lines.append("Row %d: missing from actual: %s" % (index, _render(expected)))
+            lines.append("%smissing from actual: %s" % (where, _render(expected)))
             continue
         names = _field_names(expected) or _field_names(actual) or []
         width = max(len(expected), len(actual))
@@ -207,13 +249,19 @@ def compare_row_lists(expected_rows, actual_rows, check_row_order=True,
 
     Returns ``(num_unequal, total_rows, diffs)`` where ``diffs`` holds at most
     ``max_errors`` entries of ``(index, expected, actual)``; a side is None for
-    a row that is missing from it.
+    a row that is missing from it. When rows are compared ignoring order and
+    the two lists have different lengths, ``num_unequal`` counts the rows of
+    either side without a match and ``total_rows`` is the number of rows on
+    both sides (see ``format_diff(unmatched=True)``).
     """
     expected_rows = list(expected_rows)
     actual_rows = list(actual_rows)
     if not check_row_order:
-        expected_rows = sorted(expected_rows, key=sort_key)
-        actual_rows = sorted(actual_rows, key=sort_key)
+        key = _row_sort_key(expected_rows + actual_rows, rtol, atol)
+        expected_rows = sorted(expected_rows, key=key)
+        actual_rows = sorted(actual_rows, key=key)
+    else:
+        key = sort_key
 
     diffs = []
     num_unequal = 0
@@ -234,7 +282,7 @@ def compare_row_lists(expected_rows, actual_rows, check_row_order=True,
         # Sorted inputs of different lengths: walk them as a merge so a single
         # missing row does not shift every following row (as in SPARK-54090).
         i = j = 0
-        total = max(len(expected_rows), len(actual_rows))
+        total = len(expected_rows) + len(actual_rows)
         while i < len(expected_rows) or j < len(actual_rows):
             e = expected_rows[i] if i < len(expected_rows) else None
             a = actual_rows[j] if j < len(actual_rows) else None
@@ -243,10 +291,10 @@ def compare_row_lists(expected_rows, actual_rows, check_row_order=True,
                 j += 1
                 continue
             num_unequal += 1
-            if a is None or (e is not None and sort_key(e) < sort_key(a)):
+            if a is None or (e is not None and key(e) < key(a)):
                 record(i, e, None)
                 i += 1
-            elif e is None or sort_key(e) > sort_key(a):
+            elif e is None or key(e) > key(a):
                 record(j, None, a)
                 j += 1
             else:

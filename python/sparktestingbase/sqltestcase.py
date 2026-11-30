@@ -74,25 +74,49 @@ class SQLTestCase(SparkTestingBaseReuse):
                 expected_fields, result_fields))
 
     @staticmethod
-    def _prepareForComparison(df, ignoreColumnOrder, ignoreColumnName,
-                              ignoreColumnType):
-        from pyspark.sql.functions import col, regexp_replace
-        from pyspark.sql.types import DecimalType, DoubleType, FloatType
+    def _prepareForComparison(df, ignoreColumnOrder, ignoreColumnName):
+        from pyspark.sql.functions import col
         quote = comparison.quote
         if ignoreColumnOrder and not ignoreColumnName:
             df = df.select(*[col(quote(c)) for c in sorted(df.columns)])
         if ignoreColumnName:
             df = df.toDF(*[str(i) for i in range(len(df.columns))])
-        if ignoreColumnType:
-            columns = []
-            for field in df.schema.fields:
-                as_string = col(quote(field.name)).cast("string")
-                if isinstance(field.dataType, (FloatType, DoubleType, DecimalType)):
-                    # Drop trailing zeros so 1 (int) and 1.0 (double) are equal.
-                    as_string = regexp_replace(as_string, r"\.0+$", "")
-                columns.append(as_string.alias(field.name))
-            df = df.select(*columns)
         return df
+
+    @staticmethod
+    def _alignColumnTypes(expected, result):
+        """Give each pair of columns (by position) a common type.
+
+        Columns that are numeric on both sides are compared as doubles, so
+        tolerances still apply and 1 (int), 1.0 (double) and 1.50 (decimal)
+        vs 1.5 match. Other columns are compared by their string form.
+        """
+        from pyspark.sql.functions import col, regexp_replace
+        from pyspark.sql.types import DecimalType, DoubleType, FloatType, NumericType
+        quote = comparison.quote
+        e_fields = expected.schema.fields
+        r_fields = result.schema.fields
+
+        def both_numeric(i):
+            return (i < len(e_fields) and i < len(r_fields)
+                    and isinstance(e_fields[i].dataType, NumericType)
+                    and isinstance(r_fields[i].dataType, NumericType))
+
+        def align(df):
+            columns = []
+            for i, field in enumerate(df.schema.fields):
+                c = col(quote(field.name))
+                if both_numeric(i):
+                    c = c.cast("double")
+                else:
+                    c = c.cast("string")
+                    if isinstance(field.dataType, (FloatType, DoubleType, DecimalType)):
+                        # Drop trailing zeros so 1 (int) and 1.0 (double) are equal.
+                        c = regexp_replace(c, r"\.0+$", "")
+                columns.append(c.alias(field.name))
+            return df.select(*columns)
+
+        return align(expected), align(result)
 
     def assertDataFrameEqual(self, expected, result, tol=0, checkRowOrder=True,
                              rtol=0.0, atol=None, ignoreNullable=False,
@@ -116,7 +140,8 @@ class SQLTestCase(SparkTestingBaseReuse):
         :param ignoreNullable: ignore nullability when comparing schemas.
         :param ignoreColumnOrder: match columns by name instead of position.
         :param ignoreColumnName: match columns by position, ignoring names.
-        :param ignoreColumnType: compare the string form of every column.
+        :param ignoreColumnType: compare columns that are numeric on both
+            sides as doubles, and other columns by their string form.
         :param maxErrors: maximum number of differing rows to report
             (defaults to 10).
         :param showOnlyDiff: only show the differing fields of each row.
@@ -125,14 +150,21 @@ class SQLTestCase(SparkTestingBaseReuse):
             atol = tol
         if maxErrors is None:
             maxErrors = 10
+        if maxErrors < 1:
+            raise ValueError("maxErrors must be at least 1, got %r" % (maxErrors,))
 
-        if not isinstance(expected, list):
+        has_list = isinstance(expected, list) or isinstance(result, list)
+        if has_list and (ignoreColumnOrder or ignoreColumnName or ignoreColumnType):
+            raise ValueError(
+                "ignoreColumnOrder, ignoreColumnName and ignoreColumnType need "
+                "DataFrames on both sides, not lists of Rows")
+        if not has_list:
             expected = self._prepareForComparison(
-                expected, ignoreColumnOrder, ignoreColumnName, ignoreColumnType)
-        if not isinstance(result, list):
+                expected, ignoreColumnOrder, ignoreColumnName)
             result = self._prepareForComparison(
-                result, ignoreColumnOrder, ignoreColumnName, ignoreColumnType)
-        if not isinstance(expected, list) and not isinstance(result, list):
+                result, ignoreColumnOrder, ignoreColumnName)
+            if ignoreColumnType:
+                expected, result = self._alignColumnTypes(expected, result)
             self.assertSchemaEqual(expected.schema, result.schema,
                                    ignoreNullable=ignoreNullable)
 
@@ -147,6 +179,7 @@ class SQLTestCase(SparkTestingBaseReuse):
             expected_rows, result_rows, check_row_order=checkRowOrder,
             rtol=rtol, atol=atol, max_errors=maxErrors)
         if num_unequal:
+            unmatched = not checkRowOrder and len(expected_rows) != len(result_rows)
             self.fail("There are some unequal rows\n" + comparison.format_diff(
                 diffs, num_unequal, total, show_only_diff=showOnlyDiff,
-                rtol=rtol, atol=atol))
+                rtol=rtol, atol=atol, unmatched=unmatched))

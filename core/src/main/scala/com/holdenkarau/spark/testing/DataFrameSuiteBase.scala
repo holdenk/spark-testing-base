@@ -287,9 +287,12 @@ trait DataFrameSuiteBaseLike extends SparkContextProvider
   def assertDataFrameEquals(expected: DataFrame, result: DataFrame,
                             options: DataFrameEqualityOptions,
                             customShow: DataFrame => Unit): Unit = {
-    val preparedExpected = prepareForComparison(expected, options)
-    val preparedResult = prepareForComparison(result, options)
-    // Column order and names have already been aligned by prepareForComparison.
+    val (preparedExpected, preparedResult) = {
+      val e = prepareForComparison(expected, options)
+      val r = prepareForComparison(result, options)
+      if (options.ignoreColumnType) alignColumnTypes(e, r) else (e, r)
+    }
+    // Column order, names and types have already been aligned above.
     assertSchemasEqual(preparedExpected.schema, preparedResult.schema,
       options.ignoreNullable, ignoreColumnOrder = false, ignoreColumnName = false)
 
@@ -299,10 +302,9 @@ trait DataFrameSuiteBaseLike extends SparkContextProvider
       assertDataFrameDataEquals(preparedExpected, preparedResult, maxErrorsToShow(options))
     } else {
       // With tolerances rows can not be matched by grouping, so sort both sides
-      // and compare in order. Note: values within tolerance of each other that
-      // sort differently relative to other rows may still be mis-paired.
-      assertRowsEqualInOrder(sortForComparison(preparedExpected),
-        sortForComparison(preparedResult), options, customShow)
+      // and compare in order. See sortForComparison for how rows are paired.
+      assertRowsEqualInOrder(sortForComparison(preparedExpected, options),
+        sortForComparison(preparedResult, options), options, customShow)
     }
   }
 
@@ -310,7 +312,8 @@ trait DataFrameSuiteBaseLike extends SparkContextProvider
     options.maxErrors.getOrElse(maxUnequalRowsToShow)
 
   /**
-   * Apply the column level options (order, names, types) to a DataFrame.
+   * Apply the column order and name options to a DataFrame. Types are aligned
+   * afterwards by [[alignColumnTypes]], since that needs both sides.
    */
   private[testing] def prepareForComparison(
       df: DataFrame, options: DataFrameEqualityOptions): DataFrame = {
@@ -322,26 +325,61 @@ trait DataFrameSuiteBaseLike extends SparkContextProvider
     if (options.ignoreColumnName) {
       prepared = prepared.toDF(prepared.columns.indices.map(_.toString): _*)
     }
-    if (options.ignoreColumnType) {
-      prepared = prepared.select(prepared.schema.fields.map { f =>
-        val asString = col(quote(f.name)).cast(StringType)
-        val normalized = f.dataType match {
-          // Drop trailing zeros so 1 (int) and 1.0 (double) compare equal.
-          case FloatType | DoubleType | _: DecimalType =>
-            regexp_replace(asString, "\\.0+$", "")
-          case _ => asString
-        }
-        normalized.as(f.name)
-      }: _*)
-    }
     prepared
   }
 
-  /** Sort by every sortable column so two DataFrames can be compared in order. */
-  private[testing] def sortForComparison(df: DataFrame): DataFrame = {
-    val keys = df.schema.fields
-      .filter(f => SchemaComparison.isOrderable(f.dataType))
-      .map(f => col(SchemaComparison.quote(f.name)).asc_nulls_first)
+  /**
+   * For ignoreColumnType: give each pair of columns (by position) a common type.
+   * Columns that are numeric on both sides are compared as doubles, so
+   * tolerances still apply and 1 (int), 1.0 (double) and 1.50 (decimal) vs 1.5
+   * match. Longs and decimals beyond double precision may be rounded. All
+   * other columns are compared by their string form.
+   */
+  private[testing] def alignColumnTypes(
+      expected: DataFrame, result: DataFrame): (DataFrame, DataFrame) = {
+    import SchemaComparison.{isNumeric, quote}
+    val expectedFields = expected.schema.fields
+    val resultFields = result.schema.fields
+    def bothNumeric(i: Int): Boolean =
+      i < expectedFields.length && i < resultFields.length &&
+        isNumeric(expectedFields(i).dataType) && isNumeric(resultFields(i).dataType)
+    def align(df: DataFrame): DataFrame = df.select(df.schema.fields.zipWithIndex.map {
+      case (f, i) =>
+        val c = col(quote(f.name))
+        val aligned = if (bothNumeric(i)) {
+          c.cast(DoubleType)
+        } else {
+          val asString = c.cast(StringType)
+          f.dataType match {
+            // Drop trailing zeros so 1 (int) and 1.0 (double) compare equal.
+            case FloatType | DoubleType | _: DecimalType =>
+              regexp_replace(asString, "\\.0+$", "")
+            case _ => asString
+          }
+        }
+        aligned.as(f.name)
+    }: _*)
+    (align(expected), align(result))
+  }
+
+  /**
+   * Sort so two DataFrames can be compared in order when values are compared
+   * with a tolerance. Columns compared exactly come first, so rows are paired
+   * by them rather than by values that only match within tolerance. Columns
+   * Spark can not sort (maps, intervals, variants) are sorted by their string
+   * form. If rows only differ in tolerant values, values within tolerance of
+   * each other that sort differently may still be mis-paired.
+   */
+  private[testing] def sortForComparison(
+      df: DataFrame, options: DataFrameEqualityOptions): DataFrame = {
+    import SchemaComparison._
+    val (inexact, exact) = df.schema.fields
+      .filterNot(f => containsUserDefined(f.dataType))
+      .partition(f => containsInexact(f.dataType, options))
+    val keys = (exact ++ inexact).map { f =>
+      val c = col(quote(f.name))
+      (if (isOrderable(f.dataType)) c else c.cast(StringType)).asc_nulls_first
+    }
     if (keys.isEmpty) df else df.sort(keys: _*)
   }
 
@@ -579,9 +617,17 @@ Columns aren't equal
     */
   private[testing] def convertMapToArrayStruct(df: DataFrame): DataFrame = {
     import SchemaComparison.quote
+    // Sort the entries (when possible) so equal maps compare equal whatever
+    // order their entries are in.
+    def entries(mapType: MapType, ref: String): String = {
+      val zipped = s"arrays_zip(map_keys($ref), map_values($ref))"
+      if (SchemaComparison.isOrderable(mapType.keyType) &&
+          SchemaComparison.isOrderable(mapType.valueType)) s"array_sort($zipped)"
+      else zipped
+    }
     def buildExpr(dataType: DataType, colName: String): String = dataType match {
-      case MapType(_, _, _) =>
-        s"arrays_zip(map_keys($colName), map_values($colName)) AS $colName"
+      case m: MapType =>
+        s"${entries(m, colName)} AS $colName"
       case StructType(fields) =>
         val inner = fields.map { f =>
           s"'${f.name}', ${buildExpr(f.dataType, s"$colName.${quote(f.name)}").replaceAll(" AS .*", "")}"
@@ -589,10 +635,8 @@ Columns aren't equal
         s"named_struct($inner) AS $colName"
       case ArrayType(elementType, _) =>
         elementType match {
-          case MapType(_, _, _) =>
-            val mapExpr =
-              s"arrays_zip(map_keys(x), map_values(x))"
-            s"flatten(transform($colName, x -> $mapExpr)) AS $colName"
+          case m: MapType =>
+            s"flatten(transform($colName, x -> ${entries(m, "x")})) AS $colName"
           case StructType(fields) =>
             val structExpr =
               fields.map(f =>

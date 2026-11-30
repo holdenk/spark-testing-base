@@ -139,7 +139,9 @@ class SimpleSQLTest(SQLTestCase):
         missing = self._df([(3, None), (1, 1.0)], "i int, d double")
         with self.assertRaises(AssertionError) as ctx:
             self.assertDataFrameEqual(expected, missing, checkRowOrder=False)
-        self.assertIn("1 of 3 rows differ", str(ctx.exception))
+        self.assertIn("1 of 5 rows (expected and actual together) have no match",
+                      str(ctx.exception))
+        self.assertIn("\nmissing from actual: Row(i=2, d=nan)", str(ctx.exception))
 
     def test_list_of_rows(self):
         df = self._df([(1, "a")], "i int, s string")
@@ -172,6 +174,30 @@ class SimpleSQLTest(SQLTestCase):
             with self.assertRaises(AssertionError):
                 self.assertDataFrameEqual(expected, result)
             self.assertDataFrameEqual(expected, result, **kwargs)
+
+    def test_ignore_column_type_compares_numbers(self):
+        ints = self.session.sql(
+            "SELECT 10000000 AS a, CAST(1.50 AS DECIMAL(10, 2)) AS b")
+        doubles = self.session.sql("SELECT 1.0E7D AS a, 1.5D AS b")
+        self.assertDataFrameEqual(ints, doubles, ignoreColumnType=True)
+        self.assertDataFrameEqual(
+            ints, self.session.sql("SELECT 10000000.001D AS a, 1.5001D AS b"),
+            ignoreColumnType=True, atol=0.01)
+        self.assertDataFrameEqual(self.session.sql("SELECT 1 AS a"),
+                                  self.session.sql("SELECT '1' AS a"),
+                                  ignoreColumnType=True)
+
+    def test_unordered_tolerance_pairs_by_exact_columns(self):
+        expected = self._df([(1.0, 2), (1.0001, 1)], "v double, id int")
+        result = self._df([(1.0001, 2), (1.0, 1)], "v double, id int")
+        self.assertDataFrameEqual(expected, result, checkRowOrder=False, atol=0.01)
+
+    def test_invalid_arguments(self):
+        df = self._df([(1,)], "i int")
+        with self.assertRaises(ValueError):
+            self.assertDataFrameEqual(df, df, maxErrors=0)
+        with self.assertRaises(ValueError):
+            self.assertDataFrameEqual([Row(i=1)], df, ignoreColumnType=True)
 
     def test_max_errors_and_show_only_diff(self):
         expected = self._df([(i, "same") for i in range(20)], "i int, s string")
