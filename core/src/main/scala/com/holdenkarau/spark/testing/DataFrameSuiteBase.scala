@@ -390,7 +390,12 @@ trait DataFrameSuiteBaseLike extends SparkContextProvider
     } else {
       // Sort on a copy of each column with its maps turned into sorted entry
       // arrays, so the order of map entries does not change the order of rows.
-      val keyName = (i: Int) => s"__sort_key_$i"
+      // A prefix no input column starts with (ignoring case), so the temporary
+      // key columns can not clash with them.
+      val taken = df.columns.map(_.toLowerCase)
+      val prefix = Iterator.iterate("__sort_key_")("_" + _)
+        .find(p => !taken.exists(_.startsWith(p.toLowerCase))).get
+      val keyName = (i: Int) => s"$prefix$i"
       val withKeys = df.selectExpr(df.columns.map(quote) ++ sortColumns.map { case (f, i) =>
         s"${withoutMaps(f.dataType, quote(f.name))} AS ${quote(keyName(i))}"
       }: _*)
@@ -650,16 +655,46 @@ Columns aren't equal
    */
   private def withoutMaps(dataType: DataType, ref: String): String = {
     import SchemaComparison.{isOrderable, quote}
+    def literal(name: String): String =
+      "'" + name.replace("\\", "\\\\").replace("'", "\\'") + "'"
+    def containsMap(dataType: DataType): Boolean = dataType match {
+      case _: MapType => true
+      case StructType(fields) => fields.exists(f => containsMap(f.dataType))
+      case ArrayType(elementType, _) => containsMap(elementType)
+      case _ => false
+    }
+    // The type of the expression built by `expr`.
+    def converted(dataType: DataType): DataType = dataType match {
+      case MapType(keyType, valueType, _) =>
+        ArrayType(StructType(Seq(
+          StructField("0", converted(keyType)), StructField("1", converted(valueType)))))
+      case StructType(fields) => StructType(fields.map(f => f.copy(dataType = converted(f.dataType))))
+      case ArrayType(elementType, containsNull) => ArrayType(converted(elementType), containsNull)
+      case other => other
+    }
     // Lambda variables get a new name per nesting level so they do not shadow.
     def expr(dataType: DataType, ref: String, depth: Int): String = dataType match {
-      case m: MapType =>
-        val zipped = s"arrays_zip(map_keys($ref), map_values($ref))"
-        if (isOrderable(m.keyType) && isOrderable(m.valueType)) s"array_sort($zipped)"
-        else zipped
+      case _ if !containsMap(dataType) => ref
+      case MapType(keyType, valueType, _) =>
+        val entries = s"arrays_zip(map_keys($ref), map_values($ref))"
+        val e = s"e$depth"
+        // Maps nested in keys or values become entry arrays too.
+        val normalized =
+          if (!containsMap(keyType) && !containsMap(valueType)) entries
+          else s"transform($entries, $e -> named_struct('0', " +
+            s"${expr(keyType, s"$e.`0`", depth + 1)}, '1', " +
+            s"${expr(valueType, s"$e.`1`", depth + 1)}))"
+        if (isOrderable(converted(keyType)) && isOrderable(converted(valueType))) {
+          s"array_sort($normalized)"
+        } else {
+          normalized
+        }
       case StructType(fields) =>
-        fields.map { f =>
-          s"'${f.name}', ${expr(f.dataType, s"$ref.${quote(f.name)}", depth)}"
+        val rebuilt = fields.map { f =>
+          s"${literal(f.name)}, ${expr(f.dataType, s"$ref.${quote(f.name)}", depth)}"
         }.mkString("named_struct(", ", ", ")")
+        // named_struct is never null, keep a null struct null.
+        s"CASE WHEN $ref IS NULL THEN NULL ELSE $rebuilt END"
       case ArrayType(elementType, _) =>
         val x = s"x$depth"
         // One element per original element: flattening the entries of an
