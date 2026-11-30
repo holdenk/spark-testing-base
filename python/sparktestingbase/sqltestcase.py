@@ -19,6 +19,7 @@ from __future__ import absolute_import
 from .utils import add_pyspark_path_if_needed, quiet_py4j
 from .pathmagic import *
 from .testcase import SparkTestingBaseReuse
+from . import comparison
 
 import os
 import sys
@@ -55,43 +56,137 @@ class SQLTestCase(SparkTestingBaseReuse):
         self.session = SparkSession.builder.config(map=self.getConf()).getOrCreate()
         self.sqlCtx = SQLContext(self.sc, sparkSession=self.session)
 
-    def assertDataFrameEqual(self, expected, result, tol=0):
-        """Assert that two DataFrames contain the same data.
-        When comparing inexact fields uses tol.
+    def assertSchemaEqual(self, expected, result, ignoreNullable=False,
+                          ignoreColumnOrder=False, ignoreColumnName=False):
+        """Assert that two schemas (StructTypes) are equal.
+
+        :param ignoreNullable: ignore nullability, including nested
+            containsNull / valueContainsNull.
+        :param ignoreColumnOrder: compare top level fields sorted by name.
+        :param ignoreColumnName: compare top level fields by position.
         """
-        assert expected.schema == result.schema
-        try:
-            expectedRDD = expected.rdd.cache()
-            resultRDD = result.rdd.cache()
-            assert expectedRDD.count() == resultRDD.count()
+        expected_fields = comparison.normalize_schema(
+            expected, ignoreNullable, ignoreColumnOrder, ignoreColumnName)
+        result_fields = comparison.normalize_schema(
+            result, ignoreNullable, ignoreColumnOrder, ignoreColumnName)
+        if expected_fields != result_fields:
+            self.fail(comparison.describe_schema_differences(
+                expected_fields, result_fields))
 
-            def zipWithIndex(rdd):
-                """Zip with index (idx, data)"""
-                return rdd.zipWithIndex().map(lambda x: (x[1], x[0]))
+    @staticmethod
+    def _prepareForComparison(df, ignoreColumnOrder, ignoreColumnName):
+        from pyspark.sql.functions import col
+        quote = comparison.quote
+        if ignoreColumnOrder and not ignoreColumnName:
+            df = df.select(*[col(quote(c)) for c in sorted(df.columns)])
+        if ignoreColumnName:
+            df = df.toDF(*[str(i) for i in range(len(df.columns))])
+        return df
 
-            def equal(x, y):
-                if (len(x) != len(y)):
-                    return False
-                elif (x == y):
-                    return True
+    @staticmethod
+    def _alignColumnTypes(expected, result):
+        """Give each pair of columns (by position) a common type.
+
+        Columns that are numeric on both sides are compared as doubles, so
+        tolerances still apply and 1 (int), 1.0 (double) and 1.50 (decimal)
+        vs 1.5 match. Other columns are compared by their string form.
+        """
+        from pyspark.sql.functions import col, regexp_replace
+        from pyspark.sql.types import DecimalType, DoubleType, FloatType, NumericType
+        quote = comparison.quote
+        e_fields = expected.schema.fields
+        r_fields = result.schema.fields
+
+        def both_numeric(i):
+            return (i < len(e_fields) and i < len(r_fields)
+                    and isinstance(e_fields[i].dataType, NumericType)
+                    and isinstance(r_fields[i].dataType, NumericType))
+
+        def strip_zeros(i):
+            # When either side of a pair is fractional, drop trailing zeros on
+            # both sides so 1.0 (double) and "1.0" or "1" (string) are equal.
+            return any(i < len(fields)
+                       and isinstance(fields[i].dataType, (FloatType, DoubleType, DecimalType))
+                       for fields in (e_fields, r_fields))
+
+        def align(df):
+            columns = []
+            for i, field in enumerate(df.schema.fields):
+                c = col(quote(field.name))
+                if both_numeric(i):
+                    c = c.cast("double")
                 else:
-                    for idx in range(len(x)):
-                        a = x[idx]
-                        b = y[idx]
-                        if isinstance(a, float):
-                            if (abs(a - b) > tol):
-                                return False
-                        else:
-                            if a != b:
-                                return False
-                return True
-            expectedIndexed = zipWithIndex(expectedRDD)
-            resultIndexed = zipWithIndex(resultRDD)
-            joinedRDD = expectedIndexed.join(resultIndexed)
-            unequalRDD = joinedRDD.filter(
-                lambda x: not equal(x[1][0], x[1][1]))
-            differentRows = unequalRDD.take(10)
-            assert [] == differentRows
-        finally:
-            expectedRDD.unpersist()
-            resultRDD.unpersist()
+                    c = c.cast("string")
+                    if strip_zeros(i):
+                        c = regexp_replace(c, r"\.0+$", "")
+                # Keep the metadata, only the types should be ignored.
+                columns.append(c.alias(field.name, metadata=field.metadata))
+            return df.select(*columns)
+
+        return align(expected), align(result)
+
+    def assertDataFrameEqual(self, expected, result, tol=0, checkRowOrder=True,
+                             rtol=0.0, atol=None, ignoreNullable=False,
+                             ignoreColumnOrder=False, ignoreColumnName=False,
+                             ignoreColumnType=False, maxErrors=None,
+                             showOnlyDiff=False):
+        """Assert that two DataFrames contain the same data.
+
+        ``expected`` and ``result`` may be DataFrames or lists of Rows. The
+        schemas are only compared when both are DataFrames, and the column
+        options only apply to DataFrames.
+
+        :param tol: absolute tolerance for float and Decimal values (alias
+            for ``atol``, kept for backwards compatibility).
+        :param checkRowOrder: when False rows are compared ignoring order.
+        :param rtol: relative tolerance, relative to the expected value. Two
+            finite values are equal when
+            ``abs(expected - result) <= atol + rtol * abs(expected)``.
+            NaN is only equal to NaN, an infinity only to the same infinity.
+        :param atol: absolute tolerance, defaults to ``tol``.
+        :param ignoreNullable: ignore nullability when comparing schemas.
+        :param ignoreColumnOrder: match columns by name instead of position.
+        :param ignoreColumnName: match columns by position, ignoring names.
+        :param ignoreColumnType: compare columns that are numeric on both
+            sides as doubles, and other columns by their string form.
+        :param maxErrors: maximum number of differing rows to report
+            (defaults to 10).
+        :param showOnlyDiff: only show the differing fields of each row.
+        """
+        if atol is None:
+            atol = tol
+        if maxErrors is None:
+            maxErrors = 10
+        if maxErrors < 1:
+            raise ValueError("maxErrors must be at least 1, got %r" % (maxErrors,))
+
+        has_list = isinstance(expected, list) or isinstance(result, list)
+        if has_list and (ignoreColumnOrder or ignoreColumnName or ignoreColumnType):
+            raise ValueError(
+                "ignoreColumnOrder, ignoreColumnName and ignoreColumnType need "
+                "DataFrames on both sides, not lists of Rows")
+        if not has_list:
+            expected = self._prepareForComparison(
+                expected, ignoreColumnOrder, ignoreColumnName)
+            result = self._prepareForComparison(
+                result, ignoreColumnOrder, ignoreColumnName)
+            if ignoreColumnType:
+                expected, result = self._alignColumnTypes(expected, result)
+            self.assertSchemaEqual(expected.schema, result.schema,
+                                   ignoreNullable=ignoreNullable)
+
+        expected_rows = expected if isinstance(expected, list) else expected.collect()
+        result_rows = result if isinstance(result, list) else result.collect()
+
+        if checkRowOrder and len(expected_rows) != len(result_rows):
+            self.fail("Length not Equal: expected %d rows, result has %d rows"
+                      % (len(expected_rows), len(result_rows)))
+
+        num_unequal, total, diffs = comparison.compare_row_lists(
+            expected_rows, result_rows, check_row_order=checkRowOrder,
+            rtol=rtol, atol=atol, max_errors=maxErrors)
+        if num_unequal:
+            unmatched = not checkRowOrder and len(expected_rows) != len(result_rows)
+            self.fail("There are some unequal rows\n" + comparison.format_diff(
+                diffs, num_unequal, total, show_only_diff=showOnlyDiff,
+                rtol=rtol, atol=atol, unmatched=unmatched))
