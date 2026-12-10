@@ -211,6 +211,24 @@ class SimpleSQLTest(SQLTestCase):
         result = self._df([(1.0001, 2), (1.0, 1)], "v double, id int")
         self.assertDataFrameEqual(expected, result, checkRowOrder=False, atol=0.01)
 
+    def test_ignore_column_type_with_duplicate_names(self):
+        df = self.session.sql("SELECT 1.0D AS a, 2 AS a")
+        self.assertDataFrameEqual(df, df, ignoreColumnType=True)
+
+    def test_unordered_variants_sort_like_they_compare(self):
+        from sparktestingbase.comparison import VariantVal
+        if VariantVal is None:
+            self.skipTest("VARIANT needs Spark 4")
+        # A decimal and an equal double variant render differently as JSON
+        # ("100000000000000000000" vs "1e+20"), and "15" sorts between the two
+        # texts, so sorting by text would pair the wrong rows.
+        expected = self.session.sql(
+            "SELECT parse_json('100000000000000000000') AS v "
+            "UNION ALL SELECT parse_json('15') AS v")
+        result = self.session.sql(
+            "SELECT parse_json('1e20') AS v UNION ALL SELECT parse_json('15') AS v")
+        self.assertDataFrameEqual(expected, result, checkRowOrder=False)
+
     def test_invalid_arguments(self):
         df = self._df([(1,)], "i int")
         with self.assertRaises(ValueError):

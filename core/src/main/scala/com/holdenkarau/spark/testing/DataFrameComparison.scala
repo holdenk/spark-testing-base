@@ -368,19 +368,10 @@ object SchemaComparison {
     case StructType(fields) => fields.forall(f => isOrderable(f.dataType))
     case ArrayType(elementType, _) => isOrderable(elementType)
     // UserDefinedType is private[spark] before 4.0, so it can not be matched
-    // on here. Spark sorts a UDT by its underlying sqlType; we leave UDT
-    // columns out of the sort key, which only makes pairing less precise.
+    // on here (and its sqlType is not reachable). UDT columns are sorted by
+    // their string form instead.
     case other if isUserDefined(other) => false
     case other => !Set("variant", "interval", "calendarinterval").contains(other.typeName)
-  }
-
-  /** Whether this type, or a type nested in it, is a user defined type. */
-  def containsUserDefined(dataType: DataType): Boolean = dataType match {
-    case StructType(fields) => fields.exists(f => containsUserDefined(f.dataType))
-    case ArrayType(elementType, _) => containsUserDefined(elementType)
-    case MapType(keyType, valueType, _) =>
-      containsUserDefined(keyType) || containsUserDefined(valueType)
-    case other => isUserDefined(other)
   }
 
   /**

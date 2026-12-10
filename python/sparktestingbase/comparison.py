@@ -35,6 +35,7 @@ Semantics:
 """
 
 import datetime
+import decimal
 import math
 from decimal import Decimal
 
@@ -64,7 +65,13 @@ def compare_decimals(expected, actual, rtol=0.0, atol=0.0):
         return expected.is_nan() and actual.is_nan()
     if expected.is_infinite() or actual.is_infinite():
         return expected == actual
-    return abs(expected - actual) <= Decimal(atol) + Decimal(rtol) * abs(expected)
+    # The default context rounds to 28 digits, Spark decimals have up to 38 and
+    # Decimal(float) is exact, so compute without rounding.
+    with decimal.localcontext() as ctx:
+        ctx.prec = decimal.MAX_PREC
+        ctx.Emax = decimal.MAX_EMAX
+        ctx.Emin = decimal.MIN_EMIN
+        return abs(expected - actual) <= Decimal(atol) + Decimal(rtol) * abs(expected)
 
 
 def compare_vals(expected, actual, rtol=0.0, atol=0.0):
@@ -89,11 +96,7 @@ def compare_vals(expected, actual, rtol=0.0, atol=0.0):
     if isinstance(expected, list) and isinstance(actual, list):
         return compare_sequences(expected, actual, rtol, atol)
     if isinstance(expected, dict) and isinstance(actual, dict):
-        return (
-            len(expected) == len(actual)
-            and expected.keys() == actual.keys()
-            and all(compare_vals(expected[k], actual[k], rtol, atol) for k in expected)
-        )
+        return _compare_dicts(expected, actual, rtol, atol)
     if (
         VariantVal is not None
         and isinstance(expected, VariantVal)
@@ -101,6 +104,27 @@ def compare_vals(expected, actual, rtol=0.0, atol=0.0):
     ):
         return compare_vals(expected.toPython(), actual.toPython(), rtol, atol)
     return expected == actual
+
+
+def _compare_dicts(expected, actual, rtol, atol):
+    """Keys must match exactly, values are compared with the tolerances."""
+    if len(expected) != len(actual):
+        return False
+    if expected.keys() == actual.keys():
+        return all(compare_vals(expected[k], actual[k], rtol, atol) for k in expected)
+    # Keys such as separately created NaNs are equal for us but not for dict
+    # lookups, so match them up with the exact comparison instead.
+    unmatched = list(actual.items())
+    for k, v in expected.items():
+        for i, (k2, v2) in enumerate(unmatched):
+            if compare_vals(k, k2):
+                if not compare_vals(v, v2, rtol, atol):
+                    return False
+                del unmatched[i]
+                break
+        else:
+            return False
+    return True
 
 
 def _is_number(value):
@@ -143,9 +167,12 @@ def sort_key(value):
     if isinstance(value, (bytes, bytearray)):
         return (3, bytes(value))
     if isinstance(value, datetime.datetime):
-        return (4, value.replace(tzinfo=None).isoformat())
+        if value.tzinfo is None:
+            return (4, 0, value)
+        # Aware datetimes are equal when they are the same instant.
+        return (4, 1, value.astimezone(datetime.timezone.utc))
     if isinstance(value, datetime.date):
-        return (4, value.isoformat())
+        return (4, 2, value)
     # Tuples (Rows, structs) and lists (arrays) never compare equal to each
     # other, so they get different categories.
     if isinstance(value, tuple):
@@ -154,6 +181,9 @@ def sort_key(value):
         return (8, tuple(sort_key(v) for v in value))
     if isinstance(value, dict):
         return (6, tuple(sorted((sort_key(k), sort_key(v)) for k, v in value.items())))
+    if VariantVal is not None and isinstance(value, VariantVal):
+        # Variants are compared through toPython(), so sort on it too.
+        return (9, sort_key(value.toPython()))
     return (7, type(value).__name__, str(value))
 
 

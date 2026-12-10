@@ -17,8 +17,9 @@
   `ignoreNullable`, `ignoreColumnOrder`, `ignoreColumnName`, `ignoreColumnType`, `maxErrors` and
   `showOnlyDiff`. The defaults keep the existing behaviour.
 - Python: `assertDataFrameEqual` gains the same options (`rtol`/`atol` alongside `tol`). It accepts
-  lists of `Row`s, works on Spark Connect (no `.rdd`), and raises an `AssertionError` with a
-  readable diff. There is also a new `assertSchemaEqual`.
+  lists of `Row`s, compares collected rows instead of using `.rdd` (so it also works on DataFrames
+  from a Spark Connect session; `SQLTestCase` itself still starts a classic `SparkContext`), and
+  raises an `AssertionError` with a readable diff. There is also a new `assertSchemaEqual`.
 - Failure messages report how many rows differ, mark the differing fields, and (for unordered
   comparisons) list the rows whose counts differ.
 - `assertColumnEquality` now catches rows where only one of the two columns is null.
