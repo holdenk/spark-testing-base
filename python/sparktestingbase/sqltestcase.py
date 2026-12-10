@@ -89,13 +89,20 @@ class SQLTestCase(SparkTestingBaseReuse):
 
         Columns that are numeric on both sides are compared as doubles, so
         tolerances still apply and 1 (int), 1.0 (double) and 1.50 (decimal)
-        vs 1.5 match. Other columns are compared by their string form.
+        vs 1.5 match. Columns with the same type on both sides are left as
+        they are, so tolerances inside arrays, structs and maps still apply.
+        Other columns are compared by their string form.
         """
         from pyspark.sql.functions import col, regexp_replace
         from pyspark.sql.types import DecimalType, DoubleType, FloatType, NumericType
         quote = comparison.quote
         e_fields = expected.schema.fields
         r_fields = result.schema.fields
+
+        def same_type(i):
+            return (i < len(e_fields) and i < len(r_fields)
+                    and comparison._normalize_type(e_fields[i].dataType, True)
+                    == comparison._normalize_type(r_fields[i].dataType, True))
 
         def both_numeric(i):
             return (i < len(e_fields) and i < len(r_fields)
@@ -113,12 +120,17 @@ class SQLTestCase(SparkTestingBaseReuse):
             columns = []
             for i, field in enumerate(df.schema.fields):
                 c = col(quote(field.name))
-                if both_numeric(i):
+                if same_type(i):
+                    pass
+                elif both_numeric(i):
                     c = c.cast("double")
                 else:
                     c = c.cast("string")
                     if strip_zeros(i):
-                        c = regexp_replace(c, r"\.0+$", "")
+                        # 1.50 -> 1.5 and 1.0 -> 1, so a decimal and its string
+                        # form match.
+                        c = regexp_replace(
+                            regexp_replace(c, r"(\.[0-9]*[1-9])0+$", "$1"), r"\.0+$", "")
                 # Keep the metadata, only the types should be ignored.
                 columns.append(c.alias(field.name, metadata=field.metadata))
             return df.select(*columns)

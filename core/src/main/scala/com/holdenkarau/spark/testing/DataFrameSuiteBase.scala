@@ -336,14 +336,20 @@ trait DataFrameSuiteBaseLike extends SparkContextProvider
    * For ignoreColumnType: give each pair of columns (by position) a common type.
    * Columns that are numeric on both sides are compared as doubles, so
    * tolerances still apply and 1 (int), 1.0 (double) and 1.50 (decimal) vs 1.5
-   * match. Longs and decimals beyond double precision may be rounded. All
+   * match. Longs and decimals beyond double precision may be rounded.
+   * Columns with the same type on both sides are left as they are, so
+   * tolerances (including inside arrays, structs and maps) still apply. All
    * other columns are compared by their string form.
    */
   private[testing] def alignColumnTypes(
       expected: DataFrame, result: DataFrame): (DataFrame, DataFrame) = {
-    import SchemaComparison.{isNumeric, quote}
+    import SchemaComparison.{isNumeric, normalizeType, quote}
     val expectedFields = expected.schema.fields
     val resultFields = result.schema.fields
+    def sameType(i: Int): Boolean =
+      i < expectedFields.length && i < resultFields.length &&
+        normalizeType(expectedFields(i).dataType, ignoreNullable = true) ==
+          normalizeType(resultFields(i).dataType, ignoreNullable = true)
     def bothNumeric(i: Int): Boolean =
       i < expectedFields.length && i < resultFields.length &&
         isNumeric(expectedFields(i).dataType) && isNumeric(resultFields(i).dataType)
@@ -358,11 +364,18 @@ trait DataFrameSuiteBaseLike extends SparkContextProvider
     def align(df: DataFrame): DataFrame = df.select(df.schema.fields.zipWithIndex.map {
       case (f, i) =>
         val c = col(quote(f.name))
-        val aligned = if (bothNumeric(i)) {
+        val aligned = if (sameType(i)) {
+          c
+        } else if (bothNumeric(i)) {
           c.cast(DoubleType)
         } else {
           val asString = c.cast(StringType)
-          if (stripZeros(i)) regexp_replace(asString, "\\.0+$", "") else asString
+          if (stripZeros(i)) {
+            // 1.50 -> 1.5 and 1.0 -> 1, so a decimal and its string form match.
+            regexp_replace(regexp_replace(asString, "(\\.[0-9]*[1-9])0+$", "$1"), "\\.0+$", "")
+          } else {
+            asString
+          }
         }
         // Keep the metadata, only the types should be ignored.
         aligned.as(f.name, f.metadata)
@@ -651,17 +664,21 @@ Columns aren't equal
    * A SQL expression for the value at `ref` with every map (also inside
    * structs and arrays) turned into an array of (key, value) structs. The
    * entries are sorted when possible, so equal maps give equal arrays whatever
-   * order their entries are in.
+   * order their entries are in. Variants, which Spark can not group, are
+   * replaced by their string (JSON) form.
    */
   private def withoutMaps(dataType: DataType, ref: String): String = {
     import SchemaComparison.{isOrderable, quote}
     def literal(name: String): String =
       "'" + name.replace("\\", "\\\\").replace("'", "\\'") + "'"
+    // VariantType only exists in Spark 4.0+, and can not be grouped or sorted.
+    def isVariant(dataType: DataType): Boolean = dataType.typeName == "variant"
+    // Whether the value needs rewriting: maps and variants, at any depth.
     def containsMap(dataType: DataType): Boolean = dataType match {
       case _: MapType => true
       case StructType(fields) => fields.exists(f => containsMap(f.dataType))
       case ArrayType(elementType, _) => containsMap(elementType)
-      case _ => false
+      case other => isVariant(other)
     }
     // The type of the expression built by `expr`.
     def converted(dataType: DataType): DataType = dataType match {
@@ -670,11 +687,13 @@ Columns aren't equal
           StructField("0", converted(keyType)), StructField("1", converted(valueType)))))
       case StructType(fields) => StructType(fields.map(f => f.copy(dataType = converted(f.dataType))))
       case ArrayType(elementType, containsNull) => ArrayType(converted(elementType), containsNull)
+      case other if isVariant(other) => StringType
       case other => other
     }
     // Lambda variables get a new name per nesting level so they do not shadow.
     def expr(dataType: DataType, ref: String, depth: Int): String = dataType match {
       case _ if !containsMap(dataType) => ref
+      case other if isVariant(other) => s"CAST($ref AS STRING)"
       case MapType(keyType, valueType, _) =>
         val entries = s"arrays_zip(map_keys($ref), map_values($ref))"
         val e = s"e$depth"

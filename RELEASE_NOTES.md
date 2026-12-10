@@ -22,6 +22,8 @@
 - Failure messages report how many rows differ, mark the differing fields, and (for unordered
   comparisons) list the rows whose counts differ.
 - `assertColumnEquality` now catches rows where only one of the two columns is null.
+- Maps with binary keys now compare equal when their contents are equal, and unordered exact
+  comparisons work on Spark 4 `VARIANT` columns (compared by their JSON form).
 # 1.5.0
 - Enable `struct` approx equality (recursive calling)
 - Improve `java.math.BigDecimal` tolerance
