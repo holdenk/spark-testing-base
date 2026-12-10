@@ -343,7 +343,7 @@ trait DataFrameSuiteBaseLike extends SparkContextProvider
    */
   private[testing] def alignColumnTypes(
       expected: DataFrame, result: DataFrame): (DataFrame, DataFrame) = {
-    import SchemaComparison.{isNumeric, normalizeType, quote}
+    import SchemaComparison.{isNumeric, normalizeType}
     val expectedFields = expected.schema.fields
     val resultFields = result.schema.fields
     def sameType(i: Int): Boolean =
@@ -361,9 +361,11 @@ trait DataFrameSuiteBaseLike extends SparkContextProvider
     // sides so 1.0 (double) and "1.0" or "1" (string) compare equal.
     def stripZeros(i: Int): Boolean =
       Seq(expectedFields, resultFields).exists(fs => i < fs.length && isFractional(fs(i).dataType))
-    def align(df: DataFrame): DataFrame = df.select(df.schema.fields.zipWithIndex.map {
-      case (f, i) =>
-        val c = col(quote(f.name))
+    def align(df: DataFrame): DataFrame = {
+      // Work on positional names, so duplicate column names still resolve.
+      val fields = df.schema.fields
+      positional(df).select(fields.zipWithIndex.map { case (f, i) =>
+        val c = col(positionalName(i))
         val aligned = if (sameType(i)) {
           c
         } else if (bothNumeric(i)) {
@@ -379,23 +381,31 @@ trait DataFrameSuiteBaseLike extends SparkContextProvider
         }
         // Keep the metadata, only the types should be ignored.
         aligned.as(f.name, f.metadata)
-    }: _*)
+      }: _*)
+    }
     (align(expected), align(result))
   }
+
+  /** Column names by position (`_c0`, `_c1`, ...), unique even when the originals are not. */
+  private def positionalName(i: Int): String = s"_c$i"
+
+  private def positional(df: DataFrame): DataFrame =
+    df.toDF(df.columns.indices.map(positionalName): _*)
 
   /**
    * Sort so two DataFrames can be compared in order when values are compared
    * with a tolerance. Columns compared exactly come first, so rows are paired
    * by them rather than by values that only match within tolerance. Columns
-   * Spark can not sort (maps, intervals, variants) are sorted by their string
-   * form. If rows only differ in tolerant values, values within tolerance of
-   * each other that sort differently may still be mis-paired.
+   * Spark can not sort (maps, intervals, variants, user defined types) are
+   * sorted by their string form. If rows only differ in tolerant values,
+   * values within tolerance of each other that sort differently may still be
+   * mis-paired.
    */
   private[testing] def sortForComparison(
       df: DataFrame, options: DataFrameEqualityOptions): DataFrame = {
     import SchemaComparison._
-    val (inexact, exact) = df.schema.fields.zipWithIndex
-      .filterNot { case (f, _) => containsUserDefined(f.dataType) }
+    val fields = df.schema.fields
+    val (inexact, exact) = fields.zipWithIndex
       .partition { case (f, _) => containsInexact(f.dataType, options) }
     val sortColumns = exact ++ inexact
     if (sortColumns.isEmpty) {
@@ -403,21 +413,21 @@ trait DataFrameSuiteBaseLike extends SparkContextProvider
     } else {
       // Sort on a copy of each column with its maps turned into sorted entry
       // arrays, so the order of map entries does not change the order of rows.
-      // A prefix no input column starts with (ignoring case), so the temporary
-      // key columns can not clash with them.
-      val taken = df.columns.map(_.toLowerCase)
-      val prefix = Iterator.iterate("__sort_key_")("_" + _)
-        .find(p => !taken.exists(_.startsWith(p.toLowerCase))).get
-      val keyName = (i: Int) => s"$prefix$i"
-      val withKeys = df.selectExpr(df.columns.map(quote) ++ sortColumns.map { case (f, i) =>
-        s"${withoutMaps(f.dataType, quote(f.name))} AS ${quote(keyName(i))}"
-      }: _*)
+      // Columns are referred to by position so duplicate names still resolve,
+      // and positional names never clash with the key names.
+      val keyName = (i: Int) => s"__sort_key_$i"
+      val withKeys = positional(df).selectExpr(
+        fields.indices.map(positionalName) ++ sortColumns.map { case (f, i) =>
+          s"${withoutMaps(f.dataType, positionalName(i))} AS ${keyName(i)}"
+        }: _*)
       val keys = sortColumns.map { case (_, i) =>
-        val key = col(quote(keyName(i)))
+        val key = col(keyName(i))
         val keyType = withKeys.schema(keyName(i)).dataType
         (if (isOrderable(keyType)) key else key.cast(StringType)).asc_nulls_first
       }
-      withKeys.sort(keys: _*).select(df.columns.map(c => col(quote(c))): _*)
+      withKeys.sort(keys: _*)
+        .select(fields.indices.map(i => col(positionalName(i))): _*)
+        .toDF(df.columns: _*)
     }
   }
 
@@ -575,21 +585,27 @@ Columns aren't equal
 
   private def assertDataFrameDataEquals(expected: DataFrame, result: DataFrame,
                                         maxErrors: Int): Unit = {
-    import SchemaComparison.quote
     val expectedCol = "assertDataFrameNoOrderEquals_expected"
     val actualCol = "assertDataFrameNoOrderEquals_actual"
-    val expectedPostMap = convertMapToArrayStruct(expected)
-    val resultPostMap = convertMapToArrayStruct(result)
+    import SchemaComparison.quote
+    assert("Column size not Equal", expected.columns.size, result.columns.size)
+    // Columns are matched by name, so the column order does not matter. With
+    // duplicate names (where names are ambiguous) they are matched by position.
+    val names = expected.columns
+    val byName = names.distinct.length == names.length && result.columns.toSet == names.toSet
+    val orderedResult =
+      if (byName) result.select(names.map(c => col(quote(c))): _*) else result
+    val expectedPostMap = convertMapToArrayStruct(positional(expected))
+    val resultPostMap = convertMapToArrayStruct(positional(orderedResult))
     try {
       expected.cache()
       result.cache()
-      assert("Column size not Equal", expected.columns.size, result.columns.size)
       val expectedCount = expected.count()
       val resultCount = result.count()
       assert(s"Length not Equal: expected $expectedCount rows, result has $resultCount rows",
         expectedCount, resultCount)
 
-      val columns = expectedPostMap.columns.map(s => col(quote(s)))
+      val columns = expectedPostMap.columns.map(s => col(s))
       val expectedElementsCount = expectedPostMap
         .groupBy(columns: _*)
         .agg(count(lit(1)).as(expectedCol))
@@ -598,7 +614,7 @@ Columns aren't equal
         .agg(count(lit(1)).as(actualCol))
 
       val joinExprs = expectedPostMap.columns
-        .map(s => expectedPostMap.col(quote(s)) <=> resultPostMap.col(quote(s)))
+        .map(s => expectedPostMap.col(s) <=> resultPostMap.col(s))
         .reduce(_.and(_))
       val diff = expectedElementsCount
         .join(resultElementsCount, joinExprs, "full_outer")
@@ -607,7 +623,7 @@ Columns aren't equal
       val diffRows = diff.take(maxErrors)
       if (diffRows.nonEmpty) {
         val numColumns = expectedPostMap.columns.length
-        val fieldNames = expectedPostMap.columns.toSeq
+        val fieldNames = expected.columns.toSeq
         val described = diffRows.map { row =>
           val values = row.toSeq
           val expectedOccurrences = Option(values(numColumns)).getOrElse(0L)

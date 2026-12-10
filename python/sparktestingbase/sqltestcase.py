@@ -95,7 +95,6 @@ class SQLTestCase(SparkTestingBaseReuse):
         """
         from pyspark.sql.functions import col, regexp_replace
         from pyspark.sql.types import DecimalType, DoubleType, FloatType, NumericType
-        quote = comparison.quote
         e_fields = expected.schema.fields
         r_fields = result.schema.fields
 
@@ -117,9 +116,12 @@ class SQLTestCase(SparkTestingBaseReuse):
                        for fields in (e_fields, r_fields))
 
         def align(df):
+            # Work on positional names, so duplicate column names still resolve.
+            fields = df.schema.fields
+            df = df.toDF(*["_c%d" % i for i in range(len(fields))])
             columns = []
-            for i, field in enumerate(df.schema.fields):
-                c = col(quote(field.name))
+            for i, field in enumerate(fields):
+                c = col("_c%d" % i)
                 if same_type(i):
                     pass
                 elif both_numeric(i):
@@ -146,7 +148,9 @@ class SQLTestCase(SparkTestingBaseReuse):
 
         ``expected`` and ``result`` may be DataFrames or lists of Rows. The
         schemas are only compared when both are DataFrames, and the column
-        options only apply to DataFrames.
+        options only apply to DataFrames. Rows are collected rather than
+        compared through ``.rdd``, so DataFrames from a Spark Connect session
+        work too (``SQLTestCase`` itself still starts a classic SparkContext).
 
         :param tol: absolute tolerance for float and Decimal values (alias
             for ``atol``, kept for backwards compatibility).

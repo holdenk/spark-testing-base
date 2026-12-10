@@ -109,6 +109,19 @@ class ToleranceTest(unittest.TestCase):
         self.assertFalse(comparison.compare_vals(9007199254740993, 9007199254740992.0))
         self.assertTrue(comparison.compare_vals(9007199254740993, 9007199254740992.0, atol=1))
 
+    def test_decimal_precision(self):
+        # Spark decimals have up to 38 digits, more than the default context.
+        tiny_over = Decimal("1." + "0" * 36 + "1")
+        self.assertFalse(comparison.compare_vals(Decimal("0"), tiny_over, atol=1))
+        self.assertTrue(comparison.compare_vals(Decimal("0"), Decimal("1"), atol=1))
+
+    def test_nan_dict_keys(self):
+        self.assertTrue(comparison.compare_vals(
+            {float("nan"): 1.0}, {float("nan"): 1.05}, atol=0.1))
+        self.assertFalse(comparison.compare_vals({float("nan"): 1.0}, {1.0: 1.0}))
+        self.assertFalse(comparison.compare_vals(
+            {float("nan"): 1.0}, {float("nan"): 2.0}, atol=0.1))
+
     def test_ints_are_exact(self):
         self.assertFalse(comparison.compare_vals(1, 2, atol=10))
 
@@ -138,6 +151,20 @@ class StructuralTest(unittest.TestCase):
 
 
 class RowListTest(unittest.TestCase):
+
+    def test_unordered_aware_datetimes(self):
+        import datetime as dt
+        utc = dt.timezone.utc
+        minus5 = dt.timezone(dt.timedelta(hours=-5))
+        plus1 = dt.timezone(dt.timedelta(hours=1))
+        expected = [Row(t=dt.datetime(2020, 1, 1, 12, tzinfo=utc)),
+                    Row(t=dt.datetime(2020, 1, 1, 10, tzinfo=utc))]
+        # The same instants in other offsets; their wall clock order is reversed.
+        actual = [Row(t=dt.datetime(2020, 1, 1, 7, tzinfo=minus5)),
+                  Row(t=dt.datetime(2020, 1, 1, 11, tzinfo=plus1))]
+        unequal, _, _ = comparison.compare_row_lists(
+            expected, actual, check_row_order=False)
+        self.assertEqual(unequal, 0)
 
     def test_unordered_tuples_and_lists(self):
         rows = [Row(x=(1,)), Row(x=[1])]

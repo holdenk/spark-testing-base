@@ -705,6 +705,26 @@ class SampleDataFrameTest extends ScalaDataFrameSuiteBase {
       DataFrameEqualityOptions(tol = 0.01, checkRowOrder = false))
   }
 
+  test("duplicate column names") {
+    val df = spark.sql("SELECT 1.0D AS a, 2 AS a")
+    assertDataFrameEquals(df, df, DataFrameEqualityOptions(ignoreColumnType = true))
+    assertDataFrameEquals(df, df, DataFrameEqualityOptions(tol = 0.1, checkRowOrder = false))
+    assertDataFrameNoOrderEquals(df, df)
+  }
+
+  test("unordered tolerance pairs rows by user defined type columns") {
+    import org.apache.spark.ml.linalg.{SQLDataTypes, Vectors}
+    val schema = StructType(Seq(
+      StructField("v", SQLDataTypes.VectorType), StructField("d", DoubleType)))
+    // Sorting by d alone would pair [1.0] with [2.0].
+    val expected = spark.createDataFrame(List(
+      Row(Vectors.dense(1.0), 1.0), Row(Vectors.dense(2.0), 1.0001)).asJava, schema)
+    val result = spark.createDataFrame(List(
+      Row(Vectors.dense(1.0), 1.0001), Row(Vectors.dense(2.0), 1.0)).asJava, schema)
+    assertDataFrameEquals(expected, result,
+      DataFrameEqualityOptions(tol = 0.01, checkRowOrder = false))
+  }
+
   test("ignoreColumnType leaves columns with the same type alone") {
     // Same typed arrays and maps keep their tolerance and order insensitivity.
     val expected = spark.sql("SELECT array(1.0D) AS a, map('a', 1, 'b', 2) AS m, 1 AS i")
