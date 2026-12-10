@@ -705,6 +705,22 @@ class SampleDataFrameTest extends ScalaDataFrameSuiteBase {
       DataFrameEqualityOptions(tol = 0.01, checkRowOrder = false))
   }
 
+  test("ignoreColumnType leaves columns with the same type alone") {
+    // Same typed arrays and maps keep their tolerance and order insensitivity.
+    val expected = spark.sql("SELECT array(1.0D) AS a, map('a', 1, 'b', 2) AS m, 1 AS i")
+    val result = spark.sql("SELECT array(1.01D) AS a, map('b', 2, 'a', 1) AS m, 1.0D AS i")
+    assertDataFrameEquals(expected, result,
+      DataFrameEqualityOptions(ignoreColumnType = true, tol = 0.1))
+    intercept[org.scalatest.exceptions.TestFailedException] {
+      assertDataFrameEquals(expected, spark.sql(
+        "SELECT array(1.5D) AS a, map('a', 1, 'b', 2) AS m, 1 AS i"),
+        DataFrameEqualityOptions(ignoreColumnType = true, tol = 0.1))
+    }
+    // A decimal matches its shortest string form.
+    assertDataFrameEquals(spark.sql("SELECT CAST(1.50 AS DECIMAL(10, 2)) AS a"),
+      spark.sql("SELECT '1.5' AS a"), DataFrameEqualityOptions(ignoreColumnType = true))
+  }
+
   test("ignoreColumnType compares numeric columns as numbers") {
     val ints = spark.sql("SELECT 10000000 AS a, CAST(1.50 AS DECIMAL(10, 2)) AS b")
     val doubles = spark.sql("SELECT 1.0E7D AS a, 1.5D AS b")

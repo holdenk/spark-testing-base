@@ -197,6 +197,15 @@ class SimpleSQLTest(SQLTestCase):
                                   self.session.sql("SELECT '1.0' AS a"),
                                   ignoreColumnType=True)
 
+    def test_ignore_column_type_leaves_same_types_alone(self):
+        schema = "a array<double>, m map<string, int>, i int"
+        expected = self._df([([1.0], {"a": 1, "b": 2}, 1)], schema)
+        result = self._df([([1.01], {"b": 2, "a": 1}, 1)], schema)
+        self.assertDataFrameEqual(expected, result, ignoreColumnType=True, atol=0.1)
+        self.assertDataFrameEqual(
+            self.session.sql("SELECT CAST(1.50 AS DECIMAL(10, 2)) AS a"),
+            self.session.sql("SELECT '1.5' AS a"), ignoreColumnType=True)
+
     def test_unordered_tolerance_pairs_by_exact_columns(self):
         expected = self._df([(1.0, 2), (1.0001, 1)], "v double, id int")
         result = self._df([(1.0001, 2), (1.0, 1)], "v double, id int")

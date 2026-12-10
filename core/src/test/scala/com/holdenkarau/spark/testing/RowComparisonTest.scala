@@ -142,6 +142,12 @@ class RowComparisonTest extends AnyFunSuite {
     assert(!same(new java.math.BigDecimal(1), "1"))
   }
 
+  test("maps with binary keys compare keys by content") {
+    assert(same(Map(Array[Byte](1) -> 1.0), Map(Array[Byte](1) -> 1.05), tol = 0.1))
+    assert(!same(Map(Array[Byte](1) -> 1.0), Map(Array[Byte](2) -> 1.0)))
+    assert(!same(Map(Array[Byte](1) -> 1.0), Map(Array[Byte](1) -> 2.0), tol = 0.1))
+  }
+
   test("binary") {
     assert(same(Array[Byte](1, 2), Array[Byte](1, 2)))
     assert(!same(Array[Byte](1, 2), Array[Byte](1, 3)))

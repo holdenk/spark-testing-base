@@ -195,10 +195,15 @@ object RowComparison {
     case (e: scala.collection.Map[_, _], a: scala.collection.Map[_, _]) =>
       val am = a.asInstanceOf[scala.collection.Map[Any, Any]]
       e.size == a.size && e.forall { case (k, v) =>
-        am.get(k) match {
-          case Some(v2) => compareValues(v, v2, tol, rtol, tolTimestamp)
-          case None => false
+        val matching = k match {
+          // Arrays (binary keys) are equal by content, not by reference, so
+          // they can not be looked up; compare the keys exactly instead.
+          case _: Array[_] => am.collectFirst {
+            case (k2, v2) if compareValues(k, k2, 0.0, 0.0, Duration.ZERO) => v2
+          }
+          case _ => am.get(k)
         }
+        matching.exists(v2 => compareValues(v, v2, tol, rtol, tolTimestamp))
       }
     case _ => expected == actual
   }
