@@ -74,7 +74,7 @@ lazy val core = (project in file("core"))
           // Spark 3.5.x
           Seq(
             "io.netty" % "netty-all" % "4.1.77.Final",
-            "io.netty" % "netty-tcnative-classes" % "2.0.52.Final"
+            "io.netty" % "netty-tcnative-classes" % "2.0.87.Final"
           )
         }} ++ {
         // Spark Connect server for 3.5+ (starts gRPC service).
