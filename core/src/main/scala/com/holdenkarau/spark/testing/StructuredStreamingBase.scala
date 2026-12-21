@@ -18,7 +18,6 @@
 package com.holdenkarau.spark.testing
 
 import org.apache.spark.sql._
-import org.apache.spark.sql.execution.streaming._
 
 import org.scalatest.Suite
 
@@ -55,8 +54,10 @@ trait StructuredStreamingBaseLike extends SparkContextProvider
     mode: String,
     queryFunction: Dataset[T] => Dataset[R]) = {
     import spark.implicits._
-    implicit val sqlContext = spark.sqlContext
-    val inputStream = MemoryStream[T]
+    // MemoryStream takes an implicit SQLContext before Spark 4.1 and a SparkSession from 4.1.
+    implicit val sqlContext: SQLContext = spark.sqlContext
+    implicit val sparkSession: SparkSession = spark
+    val inputStream = StreamingMemoryCompat.MemoryStream[T]
     val transformed = queryFunction(inputStream.toDS())
     val queryName = s"${this.getClass.getSimpleName}TestSimpleStreamEndState${count}"
     count = count + 1

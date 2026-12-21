@@ -85,22 +85,30 @@ trait ConnectEnabled extends BeforeAndAfterAll with DataFrameSuiteBaseLike {
 
   /**
    * Try to create a Connect client SparkSession using reflection.
-   * Returns Some(session) on Spark 4.0+ (unified API with .remote()),
-   * None on Spark 3.5 (classic Builder without .remote()).
+   * Returns Some(session) on Spark 4.0+, where the Connect client's
+   * `org.apache.spark.sql.connect.SparkSession` extends the unified
+   * SparkSession API, and None on Spark 3.5 where it does not exist.
+   *
+   * We go through the Connect client's own builder because the generic
+   * `SparkSession.builder().remote(...)` hands back the already running
+   * classic session (spark.api.mode defaults to classic).
    */
   private def tryCreateConnectSession(port: Int): Option[SparkSession] = {
-    val builder = SparkSession.builder()
-    try {
-      val remoteMethod = builder.getClass.getMethod("remote", classOf[String])
-      val connectedBuilder = remoteMethod.invoke(builder, s"sc://localhost:$port")
-      val session = connectedBuilder.getClass
-        .getMethod("getOrCreate")
-        .invoke(connectedBuilder)
-        .asInstanceOf[SparkSession]
-      Some(session)
+    val companion = try {
+      val cls = Class.forName("org.apache.spark.sql.connect.SparkSession$")
+      cls.getField("MODULE$").get(null)
     } catch {
-      case _: NoSuchMethodException => None
+      case _: ClassNotFoundException => return None
     }
+    val builder = companion.getClass.getMethod("builder").invoke(companion)
+    val connectedBuilder = builder.getClass
+      .getMethod("remote", classOf[String])
+      .invoke(builder, s"sc://localhost:$port")
+    val session = connectedBuilder.getClass
+      .getMethod("getOrCreate")
+      .invoke(connectedBuilder)
+      .asInstanceOf[SparkSession]
+    Some(session)
   }
 
   override def beforeAll(): Unit = {

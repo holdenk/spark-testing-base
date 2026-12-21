@@ -1,6 +1,10 @@
 # Unreleased
-- Drop Spark 2.4 support, the minimum supported version is now Spark 3.0. With no
-  `-DsparkVersion` the build now defaults to 3.0.2.
+- Drop support for Spark 2.4 and 3.0 - 3.4, the minimum supported version is now Spark 3.5.
+  With no `-DsparkVersion` the build now defaults to 3.5.9.
+- Spark 4.1 / 4.2: fix compiling `StructuredStreamingBase` (`MemoryStream` moved to
+  `org.apache.spark.sql.execution.streaming.runtime` in Spark 4.1). Spark 4.2 builds with Scala 2.13.18.
+- The shaded Spark Connect client classes are now bundled in the `spark-testing-base` jar
+  rather than referenced as a separate (unpublished) artifact.
 - Remove the `spark-testing-kafka-0_8` module. It was only built for Scala 2.11 (Spark 2), so
   it had not been published for any supported Spark version.
 - DataFrame equality: non-finite values are handled explicitly (ports SPARK-59514). NaN is only

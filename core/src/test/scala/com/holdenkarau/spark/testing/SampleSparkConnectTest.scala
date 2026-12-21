@@ -45,14 +45,14 @@ class SampleSparkConnectTest extends ScalaDataFrameSuiteBase
   test("Connect bridge returns same results as classic session") {
     import spark.implicits._
     Seq(("Alice", 30), ("Bob", 25)).toDF("name", "age")
-      .createOrReplaceTempView("connect_test_people")
+      // A global temp view, the bridge uses its own session on the Connect server.
+      .createOrReplaceGlobalTempView("connect_test_people")
+    val query = "SELECT name FROM global_temp.connect_test_people WHERE age > 26"
     // Execute via classic session
-    val classicRows = spark.sql(
-      "SELECT name FROM connect_test_people WHERE age > 26")
+    val classicRows = spark.sql(query)
       .collect().map(_.getString(0)).toSet
     // Execute the same query via the shaded Connect bridge
-    val connectRows = ConnectBridge.executeSql(
-      "SELECT name FROM connect_test_people WHERE age > 26")
+    val connectRows = ConnectBridge.executeSql(query)
       .map(_(0).asInstanceOf[String]).toSet
     assert(classicRows === connectRows,
       "Connect bridge should return the same results as classic session")

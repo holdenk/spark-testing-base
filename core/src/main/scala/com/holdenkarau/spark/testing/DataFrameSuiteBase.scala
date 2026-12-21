@@ -102,8 +102,11 @@ trait DataFrameSuiteBase extends TestSuite
   override def afterAll(): Unit = {
     super.afterAll()
     if (!reuseContextIfPossible) {
-      if (spark != null) {
-        spark.stop()
+      // Stop the provider's current session rather than the `spark` lazy val: a mixin
+      // such as ConnectEnabled may have swapped in (and already closed) another session.
+      val session = SparkSessionProvider._sparkSession
+      if (session != null) {
+        session.stop()
       }
       if (sc != null) {
         sc.stop()
@@ -609,12 +612,16 @@ Columns aren't equal
       val expectedElementsCount = expectedPostMap
         .groupBy(columns: _*)
         .agg(count(lit(1)).as(expectedCol))
+      // Give the result side its own column names, so the joined rows have no
+      // duplicate names (Spark Connect can't collect rows with duplicate names).
+      val resultNames = expectedPostMap.columns.map(c => s"assertDataFrameNoOrderEquals$c")
       val resultElementsCount = resultPostMap
         .groupBy(columns: _*)
         .agg(count(lit(1)).as(actualCol))
+        .toDF(resultNames :+ actualCol: _*)
 
-      val joinExprs = expectedPostMap.columns
-        .map(s => expectedPostMap.col(s) <=> resultPostMap.col(s))
+      val joinExprs = expectedPostMap.columns.zip(resultNames)
+        .map { case (e, r) => col(e) <=> col(r) }
         .reduce(_.and(_))
       val diff = expectedElementsCount
         .join(resultElementsCount, joinExprs, "full_outer")

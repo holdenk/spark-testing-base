@@ -6,7 +6,7 @@ lazy val root = (project in file("."))
 val sparkVersion = settingKey[String]("Spark version")
 //end::sparkVersion[]
 // Used when no -DsparkVersion is given, the oldest Spark version we support.
-val defaultSparkVersion = "3.0.2"
+val defaultSparkVersion = "3.5.9"
 val sparkTestingVersion = settingKey[String]("Spark testing base version without Spark version part")
 
 def specialOptions = {
@@ -33,13 +33,25 @@ ThisBuild / libraryDependencySchemes ++= Seq(
 //  "com.holdenkarau" %% "spark-scalafix-rules" % "0.1.1-2.4.8"
 
 lazy val core = (project in file("core"))
-  .dependsOn(connectClientShaded)
   .settings(
     name := "spark-testing-base",
     commonSettings,
     publishSettings,
     coreSources,
     coreTestSources,
+    // Use the shaded Connect client jar (see connectClientShaded) rather than a project
+    // dependency: a dependsOn would put the unshaded classes and the raw
+    // spark-connect-client-jvm on the classpath, which clashes with spark-sql on 3.5.
+    Compile / unmanagedJars += Attributed.blank((connectClientShaded / assembly).value),
+    // connectClientShaded is not published, so ship its classes inside our jar.
+    Compile / packageBin / mappings ++= {
+      val shadedJar = (connectClientShaded / assembly).value
+      val dir = target.value / "connect-client-shaded-classes"
+      IO.delete(dir)
+      IO.unzip(shadedJar, dir).toSeq
+        .map(f => f -> IO.relativize(dir, f).get)
+        .filterNot(_._2 == "META-INF/MANIFEST.MF")
+    },
 // Disabled for now because we are not upgrading & it doesn't play nice with Scala 2.12 & 2.13 at the same time.
 //    addCompilerPlugin(scalafixSemanticdb),
      libraryDependencies ++= Seq(
@@ -59,6 +71,7 @@ lazy val core = (project in file("core"))
             "com.github.luben" % "zstd-jni" % "1.5.5-4"
           )
         } else {
+          // Spark 3.5.x
           Seq(
             "io.netty" % "netty-all" % "4.1.77.Final",
             "io.netty" % "netty-tcnative-classes" % "2.0.52.Final"
@@ -72,12 +85,11 @@ lazy val core = (project in file("core"))
             "org.apache.spark" %% "spark-connect"            % sparkVersion.value,
             "org.apache.spark" %% "spark-connect-client-jvm" % sparkVersion.value
           )
-        } else if (sparkVersion.value >= "3.5.0") {
+        } else {
+          // Spark 3.5.x: the client lives in the shaded connectClientShaded jar.
           Seq(
             "org.apache.spark" %% "spark-connect"            % sparkVersion.value
           )
-        } else {
-          Seq()
         }}
 
   )
@@ -86,51 +98,45 @@ lazy val core = (project in file("core"))
 // Relocates org.apache.spark.sql.** from spark-connect-client-jvm so it can
 // coexist with spark-sql on the same classpath. This is needed for Spark 3.5
 // where both JARs define org.apache.spark.sql.SparkSession.
+// core consumes the assembly jar directly. Don't set exportJars or make
+// packageBin the assembly here: assembly reads this project's exported
+// products, so that wiring makes assembly depend on itself.
 lazy val connectClientShaded = (project in file("connect-client-shaded"))
   .settings(
     name := "spark-testing-connect-shaded",
     commonSettings,
     noPublishSettings,
+    // Relocate everything the Connect client brings that could clash with the
+    // classic Spark jars core runs with: the client SparkSession and sql-api
+    // types, the Connect protos (also in the spark-connect server jar, built
+    // against a different grpc relocation) and the client's bundled grpc/guava.
     assembly / assemblyShadeRules := Seq(
       ShadeRule.rename("org.apache.spark.sql.**" ->
-        "com.holdenkarau.spark.testing.connect.shaded.@1").inAll
+        "com.holdenkarau.spark.testing.connect.shaded.@1").inAll,
+      ShadeRule.rename("org.apache.spark.connect.**" ->
+        "com.holdenkarau.spark.testing.connect.shadedproto.@1").inAll,
+      ShadeRule.rename("org.sparkproject.**" ->
+        "com.holdenkarau.spark.testing.connect.shadeddeps.@1").inAll
     ),
+    // Only keep the bridge and the relocated classes. Everything else the
+    // client needs (spark-common-utils, jackson, ...) is already on core's
+    // classpath at the same Spark version, and core ships this jar's contents,
+    // so unrelocated copies would leak onto users' classpaths.
     assembly / assemblyMergeStrategy := {
-      case PathList("META-INF", _*) => MergeStrategy.discard
-      case _ => MergeStrategy.first
+      case PathList("com", "holdenkarau", _*) => MergeStrategy.first
+      // grpc finds its (relocated) channel and name resolver providers with a ServiceLoader.
+      case PathList("META-INF", "services", name)
+          if name.startsWith("com.holdenkarau.spark.testing.connect.") =>
+        MergeStrategy.filterDistinctLines
+      case _ => MergeStrategy.discard
     },
     assembly / assemblyOption := (assembly / assemblyOption).value
       .withIncludeScala(false),
-    libraryDependencies ++= {
-      if (sparkVersion.value >= "3.5.0") {
-        Seq(
-          "org.apache.spark" %% "spark-connect-client-jvm" % sparkVersion.value
-        )
-      } else {
-        Seq()
-      }
-    },
-    // Skip this sub-project entirely for Spark < 3.5
-    Compile / unmanagedSourceDirectories := {
-      if (sparkVersion.value >= "3.5.0")
-        (Compile / unmanagedSourceDirectories).value
-      else Seq.empty
-    },
-    skip in compile := sparkVersion.value < "3.5.0",
+    libraryDependencies ++= Seq(
+      "org.apache.spark" %% "spark-connect-client-jvm" % sparkVersion.value
+    ),
     skip in test := true,
     skip in publish := true
-  )
-  .settings(
-    // Only wire assembly as packageBin for Spark 3.5+ (uses System property
-    // since this must be resolved at build load time, not setting evaluation)
-    if (System.getProperty("sparkVersion", defaultSparkVersion) >= "3.5.0") {
-      Seq(
-        exportJars := true,
-        Compile / packageBin := assembly.value
-      )
-    } else {
-      Seq.empty
-    }
   )
 
 val commonSettings = Seq(
@@ -145,7 +151,9 @@ val commonSettings = Seq(
   isSnapshot := sparkTestingVersion.value.contains("SNAPSHOT"),
   version := sparkVersion.value + "_" + sparkTestingVersion.value,
   scalaVersion := {
-    if (sparkVersion.value >= "4.1.0") {
+    if (sparkVersion.value >= "4.2.0") {
+      "2.13.18"
+    } else if (sparkVersion.value >= "4.1.0") {
       "2.13.17"
     } else if (sparkVersion.value >= "4.0.0") {
       "2.13.16"
@@ -156,11 +164,11 @@ val commonSettings = Seq(
   //tag::dynamicScalaVersion[]
   crossScalaVersions := {
     if (sparkVersion.value >= "4.0.0") {
-      Seq() // We don't cross compile for the 4.X branch (until Scala 3 support comes).
-    } else if (sparkVersion.value >= "3.2.0") {
-      Seq("2.12.15", "2.13.16")
+      // Spark 4 is Scala 2.13 only, so there is nothing to cross build (until Scala 3 support comes).
+      // This must still list scalaVersion, an empty Seq makes `+compile` / `+test` do nothing.
+      Seq(scalaVersion.value)
     } else {
-      Seq("2.12.15")
+      Seq("2.12.15", "2.13.16")
     }
   },
   //end::dynamicScalaVersion[]
@@ -201,8 +209,9 @@ val commonSettings = Seq(
 val coreSources = Compile / unmanagedSourceDirectories ++= {
   val base = (Compile / sourceDirectory).value
   Seq(
-    (sparkVersion.value >= "4.0.0") -> "4.0/scala",
-    (sparkVersion.value >= "3.5.0") -> "3.5/scala"
+    (sparkVersion.value >= "4.1.0") -> "4.1/scala",
+    (sparkVersion.value < "4.1.0") -> "pre-4.1/scala",
+    (sparkVersion.value >= "4.0.0") -> "4.0/scala"
   ).collect { case (true, dir) => base / dir }
 }
 //end::dynamicCodeSelection[]
@@ -211,7 +220,6 @@ val coreTestSources = Test / unmanagedSourceDirectories ++= {
   val base = (Test / sourceDirectory).value
   Seq(
     (sparkVersion.value >= "4.0.0") -> "4.0/scala",
-    (sparkVersion.value >= "3.5.0") -> "3.5/scala",
     (sparkVersion.value < "4.0.0") -> "pre-4.0/scala"
   ).collect { case (true, dir) => base / dir }
 }
