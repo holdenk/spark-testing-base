@@ -1,3 +1,35 @@
+# Unreleased
+- Drop support for Spark 2.4 and 3.0 - 3.4, the minimum supported version is now Spark 3.5.
+  With no `-DsparkVersion` the build now defaults to 3.5.10.
+- Add Spark 3.5.10, 4.0.5, 4.1.4 and 4.3.0 to the cross build.
+- Spark 4.1 / 4.2: fix compiling `StructuredStreamingBase` (`MemoryStream` moved to
+  `org.apache.spark.sql.execution.streaming.runtime` in Spark 4.1). Spark 4.2 builds with Scala 2.13.18.
+- The shaded Spark Connect client classes are now bundled in the `spark-testing-base` jar
+  rather than referenced as a separate (unpublished) artifact.
+- Remove the `spark-testing-kafka-0_8` module. It was only built for Scala 2.11 (Spark 2), so
+  it had not been published for any supported Spark version.
+- DataFrame equality: non-finite values are handled explicitly (ports SPARK-59514). NaN is only
+  equal to NaN and an infinity only to the same infinity, tolerances only apply to finite values.
+  - **Python behaviour change**: `SQLTestCase.assertDataFrameEqual` used to treat NaN as equal to
+    any number, so tests that were passing because of this will now fail.
+- Scala: arrays from real DataFrames (`WrappedArray` / `ArraySeq`) now get numeric and timestamp
+  tolerance. Previously only Scala `List`s did, so array columns were compared exactly.
+- Scala: maps, `java.time.Instant` and `java.time.LocalDateTime` values get tolerance. Rows and arrays
+  of different lengths are never equal. Mismatched value types fail the comparison rather than
+  throwing `ClassCastException`.
+- New `DataFrameEqualityOptions` for `assertDataFrameEquals` / `assertDatasetEquals`, modelled on
+  PySpark's `assertDataFrameEqual`: `rtol` (relative tolerance), `checkRowOrder`,
+  `ignoreNullable`, `ignoreColumnOrder`, `ignoreColumnName`, `ignoreColumnType`, `maxErrors` and
+  `showOnlyDiff`. The defaults keep the existing behaviour.
+- Python: `assertDataFrameEqual` gains the same options (`rtol`/`atol` alongside `tol`). It accepts
+  lists of `Row`s, compares collected rows instead of using `.rdd` (so it also works on DataFrames
+  from a Spark Connect session; `SQLTestCase` itself still starts a classic `SparkContext`), and
+  raises an `AssertionError` with a readable diff. There is also a new `assertSchemaEqual`.
+- Failure messages report how many rows differ, mark the differing fields, and (for unordered
+  comparisons) list the rows whose counts differ.
+- `assertColumnEquality` now catches rows where only one of the two columns is null.
+- Maps with binary keys now compare equal when their contents are equal, and unordered exact
+  comparisons work on Spark 4 `VARIANT` columns (compared by their JSON form).
 # 1.5.0
 - Enable `struct` approx equality (recursive calling)
 - Improve `java.math.BigDecimal` tolerance
