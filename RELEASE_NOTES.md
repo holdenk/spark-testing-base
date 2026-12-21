@@ -1,6 +1,7 @@
 # Unreleased
 - Drop support for Spark 2.4 and 3.0 - 3.4, the minimum supported version is now Spark 3.5.
-  With no `-DsparkVersion` the build now defaults to 3.5.9.
+  With no `-DsparkVersion` the build now defaults to 3.5.10.
+- Add Spark 3.5.10, 4.0.5, 4.1.4 and 4.3.0 to the cross build.
 - Spark 4.1 / 4.2: fix compiling `StructuredStreamingBase` (`MemoryStream` moved to
   `org.apache.spark.sql.execution.streaming.runtime` in Spark 4.1). Spark 4.2 builds with Scala 2.13.18.
 - The shaded Spark Connect client classes are now bundled in the `spark-testing-base` jar

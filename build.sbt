@@ -6,7 +6,7 @@ lazy val root = (project in file("."))
 val sparkVersion = settingKey[String]("Spark version")
 //end::sparkVersion[]
 // Used when no -DsparkVersion is given, the oldest Spark version we support.
-val defaultSparkVersion = "3.5.9"
+val defaultSparkVersion = "3.5.10"
 val sparkTestingVersion = settingKey[String]("Spark testing base version without Spark version part")
 
 def specialOptions = {

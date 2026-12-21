@@ -18,10 +18,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - spark: "3.5.9"
+          - spark: "3.5.10"
             java-version: "11"
             distribution: "temurin"
-          - spark: "3.5.9"
+          - spark: "3.5.10"
             java-version: "17"
             distribution: "temurin"
           - spark: "4.0.0"
@@ -31,6 +31,9 @@ jobs:
             java-version: "17"
             distribution: "temurin"
           - spark: "4.2.0"
+            java-version: "17"
+            distribution: "temurin"
+          - spark: "4.3.0"
             java-version: "17"
             distribution: "temurin"
     env:
