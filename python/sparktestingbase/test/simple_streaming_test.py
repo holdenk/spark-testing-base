@@ -66,8 +66,11 @@ class SimpleStreamingTest(StreamingTestCase):
         self.run_func(input_rdd, SimpleStreamingTest.noop, input)
 
     def test_noop_transformation_with_sorting(self):
-        input = [["hi"], ["hi holden"], ["bye"]]
-        self.run_func(input, SimpleStreamingTest.noop, input, sort=True)
+        input = [["b", "a"], ["hi holden"], ["bye"]]
+        expected = [["a", "b"], ["hi holden"], ["bye"]]
+        self.run_func(input, SimpleStreamingTest.noop, expected, sort=True)
+        # The caller's expected values are left alone.
+        assert expected == [["a", "b"], ["hi holden"], ["bye"]]
 
     def test_noop_take(self):
         input = [["hi"], ["hi holden"], ["bye"]]

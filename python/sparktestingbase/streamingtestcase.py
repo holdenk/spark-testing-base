@@ -16,22 +16,15 @@ from __future__ import absolute_import
 # limitations under the License.
 #
 
-from .utils import add_pyspark_path_if_needed, quiet_py4j
 from .pathmagic import *
 
 from .testcase import SparkTestingBaseReuse
 
-import os
-import sys
-from itertools import chain
-import time
-import operator
-import tempfile
-import struct
 import shutil
-from functools import reduce
+import tempfile
+import time
 
-from pyspark.context import SparkConf, SparkContext, RDD
+from pyspark import RDD
 from pyspark.streaming.context import StreamingContext
 
 
@@ -58,7 +51,8 @@ class StreamingTestCase(SparkTestingBaseReuse):
 
     @classmethod
     def _sort_result_based_on_key(cls, result):
-        return map(lambda x: sorted(x), result)
+        """Sort the items within each batch, keeping the batches in order."""
+        return [sorted(batch) for batch in result]
 
     def setUp(self):
         self.ssc = StreamingContext(self.sc, self.duration)
@@ -121,6 +115,7 @@ class StreamingTestCase(SparkTestingBaseReuse):
         @param func: wrapped function. This function should return
         PythonDStream.
         @param expected: expected output for this testcase.
+        @param sort: compare each batch ignoring the order of its items.
         Warning: If output is longer than expected this will silently
         discard the additional output. TODO: fail when this happens.
         """
@@ -139,6 +134,6 @@ class StreamingTestCase(SparkTestingBaseReuse):
 
         result = self._collect(stream, len(expected))
         if sort:
-            self._sort_result_based_on_key(result)
-            self._sort_result_based_on_key(expected)
+            result = self._sort_result_based_on_key(result)
+            expected = self._sort_result_based_on_key(expected)
         assert expected == result
