@@ -31,15 +31,12 @@ trait PerTestSparkContext extends LocalSparkContext with BeforeAndAfterEach
 
   override def beforeAll(): Unit = {
     EvilSparkContext.stopActiveSparkContext()
+    super.beforeAll()
   }
 
   override def beforeEach(): Unit = {
     sc = new SparkContext(conf)
     setup(sc)
     super.beforeEach()
-  }
-
-  override def afterEach(): Unit = {
-    super.afterEach()
   }
 }

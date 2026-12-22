@@ -135,17 +135,14 @@ object RDDGenerator {
     : Gen[RDD[T]] = {
     sz match {
       case 0 => sc.emptyRDD[T]
-      case size => {
+      case size =>
         val mp = minPartitions
         val specialPartitionSizes = List(
           size, (size / 2), mp, mp + 1, mp + 3).filter(_ > mp)
-        val partitionsGen =
-          Gen.chooseNum(mp, 2 * size, specialPartitionSizes: _*)
-        val rdds = partitionsGen.map { numPartitions =>
-          RandomRDDs.randomRDD(sc, randomDataGenerator, size, numPartitions)
-        }
-        rdds
-      }
+        Gen.chooseNum(mp, math.max(mp, 2 * size), specialPartitionSizes: _*)
+          .map { numPartitions =>
+            RandomRDDs.randomRDD(sc, randomDataGenerator, size, numPartitions)
+          }
     }
   }
 }
@@ -175,19 +172,18 @@ private[testing] class WrappedSizedGenerator[T]
 
 private[testing] trait WrappedGen[T] extends RandomDataGenerator[T] {
   val generator: Gen[T]
-  lazy val params = Gen.Parameters.default
-  lazy val random = new scala.util.Random()
-  var seed: Option[rng.Seed] = None
+  private var seed: rng.Seed = rng.Seed.random()
 
   def nextValue(): T = {
-    if (seed == None) {
-      setSeed(random.nextLong())
-    }
-    generator(params, seed.get).get
+    val current = seed
+    // Move on, otherwise every element of a partition would be the same.
+    seed = current.slide
+    // pureApply retries when the generator discards a value (e.g. suchThat).
+    generator.pureApply(Gen.Parameters.default, current)
   }
 
   override def setSeed(newSeed: Long): Unit = {
-    seed = Some(rng.Seed.apply(newSeed))
+    seed = rng.Seed(newSeed)
     scala.util.Random.setSeed(newSeed)
   }
 }

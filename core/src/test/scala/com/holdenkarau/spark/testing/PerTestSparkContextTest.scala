@@ -19,14 +19,28 @@ package com.holdenkarau.spark.testing
 import java.nio.file.Files
 
 import org.apache.spark._
+import org.scalatest.{BeforeAndAfterAll, Suite}
 import org.scalatest.funsuite.AnyFunSuite
+
+trait CountsBeforeAll extends BeforeAndAfterAll { self: Suite =>
+  var beforeAllCalls = 0
+  override def beforeAll(): Unit = {
+    beforeAllCalls += 1
+    super.beforeAll()
+  }
+}
 
 /**
  * Illustrate using per-test sample test. This is the one to use
  * when your tests may be destructive to the Spark context
  * (e.g. stopping it)
  */
-class PerTestSparkContextTest extends AnyFunSuite with PerTestSparkContext {
+class PerTestSparkContextTest extends AnyFunSuite with CountsBeforeAll
+    with PerTestSparkContext {
+  test("beforeAll of other traits is called") {
+    assert(beforeAllCalls === 1)
+  }
+
   val tempPath = Files.createTempDirectory(null).toString()
 
   //tag::samplePerfTest[]

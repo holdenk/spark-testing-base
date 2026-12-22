@@ -18,6 +18,7 @@ package com.holdenkarau.spark.testing
 
 import scala.util.Random
 
+import org.apache.spark.HashPartitioner
 import org.apache.spark.rdd.RDD
 import org.scalatest.funsuite.AnyFunSuite
 
@@ -50,6 +51,17 @@ class SampleRDDTest extends AnyFunSuite with SharedSparkContext with RDDComparis
     val ordered2 = tokenizedRDD.sortBy(x => x.headOption)
 
     assert(None === compareRDDWithOrder(ordered1, ordered2))
+  }
+
+  test("RDD comparision with order when only one side has a partitioner") {
+    val pairs = sc.parallelize(List(1 -> "a", 2 -> "b"), 2)
+    val partitioned = pairs.partitionBy(new HashPartitioner(2))
+    val sameOrder = sc.parallelize(partitioned.collect().toSeq, 2)
+    assert(partitioned.partitioner.isDefined && sameOrder.partitioner.isEmpty)
+
+    assert(None === compareRDDWithOrder(sameOrder, partitioned))
+    assert(None === compareRDDWithOrder(partitioned, sameOrder))
+    assert(compareRDDWithOrder(sameOrder.filter(_._1 == 1), partitioned).isDefined)
   }
 
   test("RDD comparision with order without known partitioner") {

@@ -79,6 +79,11 @@ class SampleSparkConnectTest extends ScalaDataFrameSuiteBase
     assert(df.columns.toSeq === Seq("name", "age"))
   }
 
+  test("sqlContext goes through the same session as spark") {
+    assert(sqlContext.sparkSession eq spark)
+    assert(sqlContext.sql("SELECT 1 AS value").collect().map(_.getInt(0)) === Array(1))
+  }
+
   test("SQL queries work through Connect") {
     import spark.implicits._
 

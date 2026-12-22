@@ -325,6 +325,39 @@ class SampleDataFrameTest extends ScalaDataFrameSuiteBase {
     assert(thrown.getMessage contains "false did not equal true")
   }
 
+  test("assertSmallDataFrameDataEquals counts duplicate rows") {
+    val df1 = createDF(List(Row(1), Row(1), Row(2)), ("a.b", IntegerType))
+    val df2 = createDF(List(Row(2), Row(1), Row(1)), ("a.b", IntegerType))
+    val df3 = createDF(List(Row(1), Row(2), Row(2)), ("a.b", IntegerType))
+    assertSmallDataFrameDataEquals(df1, df2)
+    intercept[org.scalatest.exceptions.TestFailedException] {
+      assertSmallDataFrameDataEquals(df1, df3)
+    }
+  }
+
+  test("dataframes without columns can be compared") {
+    val empty = spark.emptyDataFrame
+    val twoRows = spark.range(2).select()
+    assertDataFrameEquals(empty, spark.emptyDataFrame)
+    assertDataFrameNoOrderEquals(empty, spark.emptyDataFrame)
+    assertDataFrameNoOrderEquals(twoRows, spark.range(2).select())
+    assertSmallDataFrameDataEquals(empty, spark.emptyDataFrame)
+    intercept[org.scalatest.exceptions.TestFailedException] {
+      assertDataFrameNoOrderEquals(empty, twoRows)
+    }
+  }
+
+  test("sqlContext belongs to the provider's session") {
+    val previous = SparkSessionProvider._sparkSession
+    val other = previous.newSession()
+    try {
+      SparkSessionProvider._sparkSession = other
+      assert(SparkSessionProvider.sqlContext.sparkSession eq other)
+    } finally {
+      SparkSessionProvider._sparkSession = previous
+    }
+  }
+
   test("assertSmallDataFrameDataEquals fails DFs with different columns size") {
     val df1 = rowDf(
       "a" -> (IntegerType, 1),
