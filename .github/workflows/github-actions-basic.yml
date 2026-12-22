@@ -44,7 +44,6 @@ jobs:
       # In order to fetch changed files
       with:
         fetch-depth: 0
-        repository: holdenk/spark-testing-base
     - uses: actions/setup-java@v4
       with:
         java-version: ${{ matrix.java-version }}
@@ -96,4 +95,4 @@ jobs:
       working-directory: python
       run: |
         export SPARK_HOME=$(python -c "import pyspark, os; print(os.path.dirname(pyspark.__file__))")
-        python -m pytest sparktestingbase/test/comparison_test.py sparktestingbase/test/simple_sql_test.py -v
+        ./run-tests -v

@@ -10,8 +10,8 @@ val defaultSparkVersion = "3.5.10"
 val sparkTestingVersion = settingKey[String]("Spark testing base version without Spark version part")
 
 def specialOptions = {
-  // We only need these extra props for JRE>17
-  if (sys.props("java.specification.version") > "1.17") {
+  // Java 8 has no modules, and refuses to start with --add-opens.
+  if (scala.util.Properties.isJavaAtLeast("9")) {
     Seq(
       "base/java.lang", "base/java.lang.invoke", "base/java.lang.reflect", "base/java.io", "base/java.net", "base/java.nio",
       "base/java.util", "base/java.util.concurrent", "base/java.util.concurrent.atomic",
@@ -60,38 +60,25 @@ lazy val core = (project in file("core"))
       "org.apache.spark" %% "spark-sql"         % sparkVersion.value,
       "org.apache.spark" %% "spark-hive"        % sparkVersion.value,
       "org.apache.spark" %% "spark-catalyst"    % sparkVersion.value,
-      "org.apache.spark" %% "spark-mllib"       % sparkVersion.value
+      "org.apache.spark" %% "spark-mllib"       % sparkVersion.value,
+      // Spark Connect server (starts the gRPC service).
+      "org.apache.spark" %% "spark-connect"     % sparkVersion.value
+      // Don't pin Spark's own dependencies (netty, zstd, ...) here: Maven prefers
+      // our direct dependency over Spark's, so users would get the wrong version.
     ) ++ commonDependencies ++
       {
-        if (sparkVersion.value >= "4.0.0") {
-          Seq(
-            "org.apache.spark" %% "spark-sql-api"        % sparkVersion.value,
-            "io.netty" % "netty-all" % "4.1.96.Final",
-            "io.netty" % "netty-tcnative-classes" % "2.0.66.Final",
-            "com.github.luben" % "zstd-jni" % "1.5.5-4"
-          )
-        } else {
-          // Spark 3.5.x
-          Seq(
-            "io.netty" % "netty-all" % "4.1.77.Final",
-            "io.netty" % "netty-tcnative-classes" % "2.0.52.Final"
-          )
-        }} ++ {
-        // Spark Connect server for 3.5+ (starts gRPC service).
         // Client dep only for 4.0+ where the unified SparkSession API
-        // avoids classpath conflicts with spark-sql.
+        // avoids classpath conflicts with spark-sql. On Spark 3.5.x the
+        // client lives in the shaded connectClientShaded jar.
         if (sparkVersion.value >= "4.0.0") {
           Seq(
-            "org.apache.spark" %% "spark-connect"            % sparkVersion.value,
+            "org.apache.spark" %% "spark-sql-api"            % sparkVersion.value,
             "org.apache.spark" %% "spark-connect-client-jvm" % sparkVersion.value
           )
         } else {
-          // Spark 3.5.x: the client lives in the shaded connectClientShaded jar.
-          Seq(
-            "org.apache.spark" %% "spark-connect"            % sparkVersion.value
-          )
-        }}
-
+          Seq()
+        }
+      }
   )
 
 // Shaded Spark Connect client sub-project.
@@ -135,8 +122,7 @@ lazy val connectClientShaded = (project in file("connect-client-shaded"))
     libraryDependencies ++= Seq(
       "org.apache.spark" %% "spark-connect-client-jvm" % sparkVersion.value
     ),
-    skip in test := true,
-    skip in publish := true
+    test / skip := true
   )
 
 val commonSettings = Seq(
@@ -144,10 +130,9 @@ val commonSettings = Seq(
   organizationName := "Holden Karau",
   organizationHomepage := Some(url("http://www.holdenkarau.com")),
   publishMavenStyle := true,
-  libraryDependencySchemes += "com.github.luben" %% "zstd-jni" % "early-semver", // "early-semver",
   evictionErrorLevel := Level.Info,
   sparkVersion := System.getProperty("sparkVersion", defaultSparkVersion),
-  sparkTestingVersion := "3.0.0",
+  sparkTestingVersion := "3.1.0",
   isSnapshot := sparkTestingVersion.value.contains("SNAPSHOT"),
   version := sparkVersion.value + "_" + sparkTestingVersion.value,
   scalaVersion := {
@@ -186,21 +171,14 @@ val commonSettings = Seq(
 
   Test / javaOptions ++= specialOptions,
 
-  parallelExecution in Test := false,
+  Test / parallelExecution := false,
   fork := true,
 
-  scalastyleSources in Compile ++= {unmanagedSourceDirectories in Compile}.value,
-  scalastyleSources in Test ++= {unmanagedSourceDirectories in Test}.value,
+  Compile / scalastyleSources ++= (Compile / unmanagedSourceDirectories).value,
+  Test / scalastyleSources ++= (Test / unmanagedSourceDirectories).value,
 
-  resolvers ++= (Seq(
-    Resolver.typesafeRepo("releases"),
-    Resolver.sbtPluginRepo("releases"),
-    Resolver.sonatypeRepo("public"),
-    Resolver.mavenLocal,
-    Resolver.DefaultMavenRepository,
-  ) ++ Resolver.sonatypeOssRepos("releases") ++
-    Resolver.sonatypeOssRepos("snapshots"))
-
+  // Everything we need is on Maven Central, mavenLocal is for testing local Spark builds.
+  resolvers += Resolver.mavenLocal
 )
 
 // Sources shared by every Spark version live in the default src/{main,test}/{scala,java}
@@ -231,18 +209,14 @@ lazy val commonDependencies = Seq(
   "org.scalatestplus" %% "junit-4-13" % "3.2.19.1",
   "org.scalacheck" %% "scalacheck" % "1.19.0",
   "junit" % "junit" % "4.13.2",
-  "org.eclipse.jetty" % "jetty-util" % "9.4.51.v20230217",
   "com.github.sbt" % "junit-interface" % "0.13.3" % "test->default")
-
-val centralSnapshots = "https://ossrh-staging-api.central.sonatype.com/service/local/staging/deploy/maven2/"
 
 // publish settings
 lazy val publishSettings = Seq(
   pomIncludeRepository := { _ => false },
-  stagingDirectory := (ThisBuild / baseDirectory).value / "target" / "sona-staging-${name.value}-${version.value}",
 
   publishTo := {
-    if (isSnapshot.value) Some("central-snapshots" at centralSnapshots)
+    if (isSnapshot.value) Some(Resolver.sonatypeCentralSnapshots)
     else localStaging.value
   },
 
@@ -265,13 +239,9 @@ lazy val publishSettings = Seq(
     ".sparkcredentials").map(
     n => Path.userHome / ".ivy2" / n)
   .filter(_.exists)
-  .map(Credentials(_)),
-  useGpg := true,
-  artifactName := { (sv: ScalaVersion, module: ModuleID, artifact: Artifact) =>
-    Artifact.artifactName(sv, module, artifact).replaceAll(s"-${module.revision}", s"-${sparkVersion.value}${module.revision}")
-  }
+  .map(Credentials(_))
 )
 
 lazy val noPublishSettings = {
-  skip in publish := true
+  publish / skip := true
 }
