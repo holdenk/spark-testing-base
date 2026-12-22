@@ -19,6 +19,7 @@ package com.holdenkarau.spark.testing
 import java.nio.file.Files
 
 import org.apache.spark._
+import org.apache.spark.scheduler.SparkListenerTaskEnd
 import org.scalatest.funsuite.AnyFunSuite
 
 /**
@@ -39,6 +40,12 @@ class PerfSampleTest extends AnyFunSuite with PerTestSparkContext {
     assert(listener.totalExecutorRunTime < 10000)
   }
   //end::samplePerfTest[]
+
+  test("tasks without metrics are ignored") {
+    val listener = new PerfListener()
+    listener.onTaskEnd(SparkListenerTaskEnd(0, 0, "ResultTask", Success, null, null, null))
+    assert(listener.totalExecutorRunTime === 0)
+  }
 
   def doWork(sc: SparkContext): Unit = {
     val data = sc.textFile("../README.md")

@@ -18,7 +18,7 @@ from __future__ import absolute_import, print_function
 
 """Provides a common test case base for Python Spark tests"""
 
-from .utils import add_pyspark_path, quiet_py4j
+from .utils import quiet_py4j
 
 import unittest
 from pyspark.context import SparkContext

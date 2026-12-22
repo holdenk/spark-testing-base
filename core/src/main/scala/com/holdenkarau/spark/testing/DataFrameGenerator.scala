@@ -49,8 +49,6 @@ object DataFrameGenerator {
   def arbitraryDataFrameWithCustomFields(
     sqlContext: SQLContext, schema: StructType, minPartitions: Int = 1)
     (userGenerators: ColumnGeneratorBase*): Arbitrary[DataFrame] = {
-    import sqlContext._
-
     val arbitraryRDDs = RDDGenerator.genRDD(
       sqlContext.sparkContext, minPartitions)(
       getRowGenerator(schema, userGenerators))
@@ -100,13 +98,12 @@ object DataFrameGenerator {
     val generatorMap = userGenerators.map(
       generator => (generator.columnName -> generator)).toMap
     fields.toList.map { field =>
-    if (generatorMap.contains(field.name)) {
-        generatorMap.get(field.name) match {
-          case Some(gen: ColumnGenerator) => gen.gen
-          case Some(list: ColumnList) => getGenerator(field.dataType, list.gen, nullable = field.nullable)
-        }
+      generatorMap.get(field.name) match {
+        case Some(gen: ColumnGenerator) => gen.gen
+        case Some(list: ColumnList) =>
+          getGenerator(field.dataType, list.gen, nullable = field.nullable)
+        case None => getGenerator(field.dataType, nullable = field.nullable)
       }
-      else getGenerator(field.dataType, nullable = field.nullable)
     }
   }
 

@@ -1,5 +1,3 @@
-resolvers += Resolver.sonatypeRepo("releases")
-
 import scala.util.Try
 
 val sparkV: String = sys.props.getOrElse("sparkVersion", "3.5.10")

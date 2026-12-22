@@ -28,4 +28,11 @@ class StructuredStreamingTests
     }
     testSimpleStreamEndState(spark, input, expected, "append", compute)
   }
+
+  test("the streaming query is stopped afterwards") {
+    import spark.implicits._
+    testSimpleStreamEndState(spark, List(List(1)), List(1), "append",
+      (input: Dataset[Int]) => input)
+    assert(spark.streams.active.isEmpty)
+  }
 }

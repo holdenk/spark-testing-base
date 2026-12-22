@@ -57,6 +57,18 @@ class InputStreamTest extends AnyFunSuite with InputStreamSuiteBase {
     runTest(inputDataForDstream = List(2, 2, 1), expectedResult = List(1, 2))
   }
 
+  test("the streaming context is stopped when creating the stream fails") {
+    val context = InputStreamTestingContext[Int](
+      sparkContext = sc,
+      dStreamCreationFunc = _ => throw new IllegalStateException("no stream"),
+      testDataGenerationFunc = () => (),
+      pauseDuration = scala.concurrent.duration.Duration("0 seconds"),
+      expectedResult = List(1))
+    val thrown = intercept[IllegalStateException](context.run())
+    assert(thrown.getMessage === "no stream")
+    assert(context.ssc.getState() === StreamingContextState.STOPPED)
+  }
+
   def runTest(inputDataForDstream: List[Int],
               expectedResult: List[Int],
               batchDuration: Duration = Seconds(1),

@@ -2,7 +2,7 @@ package com.holdenkarau.spark.testing.receiver
 
 import org.apache.spark.Logging
 import org.apache.spark.streaming.dstream.DStream
-import org.apache.spark.streaming.{StreamingContext, StreamingContextState}
+import org.apache.spark.streaming.StreamingContext
 
 import scala.concurrent.duration.Duration
 import scala.concurrent.{Await, Future}
@@ -51,9 +51,7 @@ case class InputStreamVerifier[T]
       streamingContext.start()
     } catch {
       case e: Exception =>
-        if (streamingContext.getState() == StreamingContextState.STOPPED) {
-          streamingContext.stop(stopSparkContext = false)
-        }
+        streamingContext.stop(stopSparkContext = false)
         throw e
     }
   }

@@ -16,21 +16,11 @@ from __future__ import absolute_import
 # limitations under the License.
 #
 
-from .utils import add_pyspark_path_if_needed, quiet_py4j
 from .pathmagic import *
 from .testcase import SparkTestingBaseReuse
 from . import comparison
 
-import os
-import sys
-from itertools import chain
-import operator
-import tempfile
-import random
-from functools import reduce
-
-from pyspark.context import SparkConf, SparkContext, RDD
-from pyspark.sql import SQLContext
+from pyspark.sql import SQLContext, SparkSession
 
 
 class SQLTestCase(SparkTestingBaseReuse):
@@ -39,20 +29,11 @@ class SQLTestCase(SparkTestingBaseReuse):
     Spark SQL context as well as some helper methods for comparing
     results."""
 
-    @classmethod
-    def setUpClass(cls):
-        super(SQLTestCase, cls).setUpClass()
-
-    @classmethod
-    def tearDownClass(cls):
-        super(SQLTestCase, cls).tearDownClass()
-
     def getConf(self):
         """Override this to specify any custom configuration."""
         return {"spark.not.real": "42"}
 
     def setUp(self):
-        from pyspark.sql.session import SparkSession
         self.session = SparkSession.builder.config(map=self.getConf()).getOrCreate()
         self.sqlCtx = SQLContext(self.sc, sparkSession=self.session)
 

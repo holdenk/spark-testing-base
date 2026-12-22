@@ -50,7 +50,7 @@ trait RDDComparisonsLike extends TestSuiteLike {
   def compareRDDWithOrder[T: ClassTag](
     expected: RDD[T], result: RDD[T]): Option[(Option[T], Option[T])] = {
     // If there is a known partitioner just zip
-    if (result.partitioner.map(_ == expected.partitioner.get).getOrElse(false)) {
+    if (result.partitioner.isDefined && result.partitioner == expected.partitioner) {
       compareRDDWithOrderSamePartitioner(expected, result)
     } else {
       // Otherwise index every element
@@ -62,8 +62,7 @@ trait RDDComparisonsLike extends TestSuiteLike {
       indexedExpected.cogroup(indexedResult).filter { case (_, (i1, i2)) =>
         i1.isEmpty || i2.isEmpty || i1.head != i2.head
       }.take(1).headOption.
-        map { case (_, (i1, i2)) =>
-          (i1.headOption, i2.headOption) }.take(1).headOption
+        map { case (_, (i1, i2)) => (i1.headOption, i2.headOption) }
     }
   }
 

@@ -14,25 +14,26 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
 package com.holdenkarau.spark.testing
 
-import org.apache.spark.rdd.RDD
 import org.scalatest.funsuite.AnyFunSuite
 
-// Commented out because it's a pain to run in CI with different versions and @Ignore doesn't do the trick.
-/*
-class SampleMiniClusterTest extends FunSuite with SharedMiniCluster {
+class JavaSuiteBaseTest extends AnyFunSuite {
+  private val base = new JavaSuiteBase()
 
-class SampleMiniClusterTest extends AnyFunSuite with SharedMiniCluster {
-
-  test("really simple transformation") {
-    val input = List("hi", "hi holden", "bye")
-    val expected = List(List("hi"), List("hi", "holden"), List("bye"))
-    assert(tokenize(sc.parallelize(input)).collect().toList === expected)
+  test("compareArrays works for every element type") {
+    base.compareArrays(Array(1, 2), Array(1, 2))
+    base.compareArrays(Array(1.5, Double.NaN), Array(1.5, Double.NaN))
+    base.compareArrays(Array(true), Array(true))
+    base.compareArrays(Array("a", "b"), Array("a", "b"))
+    intercept[AssertionError](base.compareArrays(Array(1.5), Array(2.5)))
+    intercept[AssertionError](base.compareArrays(Array(1, 2), Array(2, 1)))
   }
 
-  def tokenize(f: RDD[String]) = {
-    f.map(_.split(" ").toList)
+  test("compareArrays can ignore the order without changing its input") {
+    val unsorted = Array(3.0, 1.0, 2.0)
+    base.compareArrays(unsorted, Array(1.0, 2.0, 3.0), sorted = true)
+    assert(unsorted.toSeq === Seq(3.0, 1.0, 2.0))
   }
 }
-*/

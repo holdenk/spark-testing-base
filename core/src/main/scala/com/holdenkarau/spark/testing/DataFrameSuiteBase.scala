@@ -18,7 +18,6 @@
 package com.holdenkarau.spark.testing
 
 import java.io.File
-import java.sql.Timestamp
 import java.time.Duration
 
 import org.apache.spark.rdd.RDD
@@ -27,9 +26,6 @@ import org.apache.spark.sql.catalyst.expressions._
 import org.apache.spark.sql.functions._
 import org.apache.spark.sql.types._
 import org.apache.spark.sql.internal.SQLConf
-import org.json4s._
-import org.json4s.jackson.Serialization
-import org.json4s.jackson.JsonMethods._
 import org.scalactic.source
 import org.scalatest.Suite
 import org.scalatest.Tag
@@ -51,18 +47,8 @@ trait ScalaDataFrameSuiteBase extends AnyFunSuite with DataFrameSuiteBase {
   def testCombined(
       testName: String,
       testTags: Tag*)(testFun: => Any)(implicit pos: source.Position): Unit = {
-    System.setProperty("SPARK_TESTING", "yes") // codegen modes are not always respected
-    val codegenMode = CodegenObjectFactoryMode.CODEGEN_ONLY.toString
-    val interpretedMode = CodegenObjectFactoryMode.NO_CODEGEN.toString
-
-    test(testName + " (codegen path)", testTags: _*)(
-      withSQLConf(SQLConf.CODEGEN_FACTORY_MODE.key -> codegenMode) { testFun })(pos)
-    test(testName + " (interpreted path)", testTags: _*)(
-      withSQLConf(SQLConf.CODEGEN_FACTORY_MODE.key -> interpretedMode,
-        SQLConf.WHOLESTAGE_CODEGEN_ENABLED.key -> "false",
-        SQLConf.WHOLESTAGE_MAX_NUM_FIELDS.key -> "0",
-        SQLConf.WHOLESTAGE_HUGE_METHOD_LIMIT.key -> "0"
-      ) { testFun })(pos)
+    testCodegenOnly(testName, testTags: _*)(testFun)(pos)
+    testNonCodegen(testName, testTags: _*)(testFun)(pos)
   }
   def testCodegenOnly(
       testName: String,
@@ -122,7 +108,7 @@ trait DataFrameSuiteBase extends TestSuite
    */
   protected def withSQLConf(pairs: (String, String)*)(f: => Unit): Unit = {
     val currentConf = spark.sessionState.conf
-    val (keys, values) = pairs.unzip
+    val keys = pairs.map(_._1)
     val currentValues = keys.map { key =>
       if (currentConf.contains(key)) {
         Some(currentConf.getConfString(key))
@@ -130,13 +116,11 @@ trait DataFrameSuiteBase extends TestSuite
         None
       }
     }
-    (keys, values).zipped.foreach { (k: String, v: String) =>
-      spark.sessionState.conf.setConfString(k, v)
-    }
+    pairs.foreach { case (k, v) => currentConf.setConfString(k, v) }
     try f finally {
       keys.zip(currentValues).foreach {
-        case (key, Some(value)) => spark.sessionState.conf.setConfString(key, value)
-        case (key, None) => spark.sessionState.conf.unsetConf(key)
+        case (key, Some(value)) => currentConf.setConfString(key, value)
+        case (key, None) => currentConf.unsetConf(key)
       }
     }
   }
@@ -216,11 +200,9 @@ trait DataFrameSuiteBaseLike extends SparkContextProvider
   }
 
   def sqlBeforeAllTestCases(): Unit = {
-    if ((SparkSessionProvider._sparkSession ne null) &&
-      !SparkSessionProvider._sparkSession.sparkContext.isStopped) {
-      // Use existing session if its around and running.
-    } else {
-
+    // Use existing session if its around and running.
+    val session = SparkSessionProvider._sparkSession
+    if (session == null || session.sparkContext.isStopped) {
       SparkSessionProvider._sparkSession = builder.getOrCreate()
     }
   }
@@ -622,7 +604,8 @@ Columns aren't equal
 
       val joinExprs = expectedPostMap.columns.zip(resultNames)
         .map { case (e, r) => col(e) <=> col(r) }
-        .reduce(_.and(_))
+        // There is nothing to join on when the DataFrames have no columns.
+        .reduceOption(_.and(_)).getOrElse(lit(true))
       val diff = expectedElementsCount
         .join(resultElementsCount, joinExprs, "full_outer")
         .filter(not(col(expectedCol) <=> col(actualCol)))
@@ -749,7 +732,7 @@ Columns aren't equal
 
   /**
    * Compares if two [[DataFrame]]s are equal without caring about order of rows, by
-   * finding elements in one DataFrame that is not in the other.
+   * counting how often each row is in either DataFrame.
    * Similar to the function assertDataFrameDataEquals but for small [[DataFrame]]
    * that can be collected in memory for the comparison.
    */
@@ -758,8 +741,10 @@ Columns aren't equal
 
     val cols = expected.columns
     assert("Column size not Equal", cols.size, result.columns.size)
-    assertTrue(expected.collect.toSet ==
-      result.select(cols.head, cols.tail: _*).collect.toSet)
+    def counts(df: DataFrame): Map[Row, Int] =
+      df.collect().groupBy(identity).map { case (row, rows) => (row, rows.length) }
+    val orderedResult = result.select(cols.map(c => col(SchemaComparison.quote(c))): _*)
+    assertTrue(counts(expected) == counts(orderedResult))
   }
 
   /**
@@ -806,6 +791,6 @@ object DataFrameSuiteBase {
 
 object SparkSessionProvider {
   @transient var _sparkSession: SparkSession = _
-  def sqlContext: SQLContext = EvilSessionTools.extractSQLContext(_sparkSession)
+  def sqlContext: SQLContext = _sparkSession.sqlContext
   def sparkSession = _sparkSession
 }

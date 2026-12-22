@@ -39,9 +39,8 @@ class PerfListener extends SparkListener {
    * Called when a task ends
    */
   override def onTaskEnd(taskEnd: SparkListenerTaskEnd): Unit = {
-    val info = taskEnd.taskInfo
-    val metrics = taskEnd.taskMetrics
-    updateMetricsForTask(metrics)
+    // There are no metrics for some failed tasks.
+    Option(taskEnd.taskMetrics).foreach(updateMetricsForTask)
   }
 
   private def updateMetricsForTask(metrics: TaskMetrics): Unit = {

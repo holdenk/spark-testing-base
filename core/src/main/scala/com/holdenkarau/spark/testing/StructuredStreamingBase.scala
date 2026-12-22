@@ -66,11 +66,13 @@ trait StructuredStreamingBaseLike extends SparkContextProvider
       outputMode(mode).
       queryName(queryName).
       start()
-    input.foreach(batch => inputStream.addData(batch))
-    // Block until all processed
-    query.processAllAvailable()
-    val table = spark.table(queryName).as[R]
-    val resultRows = table.collect()
-    resultRows.toSeq
+    try {
+      input.foreach(batch => inputStream.addData(batch))
+      // Block until all processed
+      query.processAllAvailable()
+      spark.table(queryName).as[R].collect().toSeq
+    } finally {
+      query.stop()
+    }
   }
 }

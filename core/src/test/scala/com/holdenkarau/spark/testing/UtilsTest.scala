@@ -56,4 +56,20 @@ class UtilsTest extends AnyFunSuite {
     assert(!(new File(tempPath).exists()))
     assert(!(new File(f.toPath().toAbsolutePath().toString()).exists()))
   }
+
+  test("deleteRecursively does not go through links or parent directories") {
+    val tempDir = Utils.createTempDir()
+    val child = new File(tempDir, "child")
+    val keep = new File(tempDir, "keep")
+    assert(child.mkdir() && keep.createNewFile())
+    val link = new File(tempDir, "link")
+    Files.createSymbolicLink(link.toPath, tempDir.toPath)
+
+    intercept[IOException](Utils.deleteRecursively(new File(child, "..")))
+    intercept[IOException](Utils.deleteRecursively(new File(tempDir, ".")))
+    assert(keep.exists() && child.exists())
+
+    Utils.deleteRecursively(link)
+    assert(keep.exists() && !Files.isSymbolicLink(link.toPath))
+  }
 }

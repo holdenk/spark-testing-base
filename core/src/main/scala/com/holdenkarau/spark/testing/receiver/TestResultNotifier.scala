@@ -1,16 +1,14 @@
 package com.holdenkarau.spark.testing.receiver
 
 import java.io._
-import java.nio.file.Path
+import java.nio.file.Files
 import java.util.UUID
 
 import org.apache.commons.io.FileUtils
 import org.apache.spark.Logging
-import org.slf4j.LoggerFactory
 
-import scala.collection.mutable.ListBuffer
 import scala.concurrent.ExecutionContext.Implicits.global
-import scala.concurrent.{Future, Promise}
+import scala.concurrent.{blocking, Future}
 
 /**
   * Provides a mechanism that records -- into a temp directory in the local file
@@ -46,15 +44,12 @@ class TestResultNotifier[T](val resultsDirPath: String,
   private[receiver] val doneSentinelFilePath: String =
     resultsDirPath + File.separator + "results.done"
 
-  def countOfResultsEqualsExpected(resultsDirPath: String): Boolean = {
-    val foundList = new File(resultsDirPath).listFiles.filter{
-      file =>
-        println(s"${Thread.currentThread().getName} -- examinging: $file")
-        file.isFile
-    }.toList
+  /** The completely written results, ones still being written have another name. */
+  private def resultFiles(resultsDirPath: String): List[File] =
+    new File(resultsDirPath).listFiles.filter(_.getName.startsWith("results.dat")).toList
 
-    foundList.length >= numExpectedResults
-  }
+  def countOfResultsEqualsExpected(resultsDirPath: String): Boolean =
+    resultFiles(resultsDirPath).length >= numExpectedResults
 
   /**
     * Use Java serialization to write out an item produced by  user-provided code
@@ -64,15 +59,16 @@ class TestResultNotifier[T](val resultsDirPath: String,
     * @param result - the item to record
     */
   def recordResult(result: T): Unit = {
-    val logger = LoggerFactory.getLogger(getClass)
     logInfo(s"TestResultNotifier recording results: $result")
 
     try {
-      val fos = new FileOutputStream(
-        new File (resultsDataFilePath +  UUID.randomUUID().toString))
-      val oos = new ObjectOutputStream(fos);
-      oos.writeObject(result)
-      oos.close()
+      // Write to another name first, so that a result is never counted (and
+      // read) by another task while it is only partly written.
+      val id = UUID.randomUUID().toString
+      val partial = new File(resultsDirPath, "partial" + id)
+      val oos = new ObjectOutputStream(new FileOutputStream(partial))
+      try oos.writeObject(result) finally oos.close()
+      Files.move(partial.toPath, new File(resultsDataFilePath + id).toPath)
       if (countOfResultsEqualsExpected(resultsDirPath)) {
         new File (doneSentinelFilePath).mkdir()   // sentinel file: marks as 'done'
       }
@@ -92,45 +88,24 @@ class TestResultNotifier[T](val resultsDirPath: String,
     * in the Future[List] returned by this method.
     */
   def getResults : Future[List[T]] = {
-    val promise = Promise[List[T]]()
     val sentinelFile = new File(doneSentinelFilePath)
-    val logger = LoggerFactory.getLogger(getClass)
 
     Future {
-      var results : List[T] =  null
-      try {
-        while (results == null) {
-          if (sentinelFile.exists()) {
-            val buffer = new ListBuffer[T]()
-            val filesToCheck =
-              new File(resultsDirPath).
-                listFiles.
-                filter { f => ! f.getName.endsWith("done") }.toList
-            logInfo(s"checking files: $filesToCheck")
-            for (file: File <- filesToCheck) {
-              val inputStream = new FileInputStream(file.getAbsolutePath)
-              val ois = new ObjectInputStream(inputStream)
-              val result: T = ois.readObject().asInstanceOf[T]
-              buffer += result
-              ois.close()
-            }
-            results = buffer.toList
-            logInfo(s"returning results: $results")
-            FileUtils.deleteDirectory(new File(resultsDirPath));
-          } else {
-            logDebug(s"no sentinel file at $sentinelFile yet")
-          }
+      // Tell the thread pool that this blocks, so tests which time out waiting
+      // for results do not use up all of its threads.
+      blocking {
+        while (!sentinelFile.exists()) {
           Thread.sleep(10)
         }
-      } catch {
-        case  e: Throwable=>
-          logError(s"util.TestResultNotifier could get results", e)
-          promise.failure(e)
       }
-
-      promise.success(results)
+      val results = resultFiles(resultsDirPath).map { file =>
+        val ois = new ObjectInputStream(new FileInputStream(file))
+        try ois.readObject().asInstanceOf[T] finally ois.close()
+      }
+      logInfo(s"returning results: $results")
+      FileUtils.deleteDirectory(new File(resultsDirPath))
+      results
     }
-    promise.future
   }
 }
 
@@ -141,8 +116,7 @@ class TestResultNotifier[T](val resultsDirPath: String,
 
 object TestResultNotifierFactory extends Logging {
   def getForNResults[T](numExpectedResults: Int): TestResultNotifier[T] = {
-    var dir: Path = java.nio.file.Files.createTempDirectory("test-results")
-    val path: String = dir.toAbsolutePath.toString
+    val path = Files.createTempDirectory("test-results").toAbsolutePath.toString
     logInfo(s"initializing TestResultNotifier pointed to this directory: $path")
     new TestResultNotifier[T](path, numExpectedResults)
   }

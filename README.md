@@ -12,10 +12,10 @@ This is not my beautiful code.
 
 ## How?
 
-So you include com.holdenkarau.spark-testing-base [spark_version]_[spark_testing_base_version] (in thise case 2.1.2) and extend one of the classes and write some simple tests instead.  For example to include this in a project using Spark 4.0.0:
+So you include com.holdenkarau.spark-testing-base [spark_version]_[spark_testing_base_version] (in this case 3.1.0) and extend one of the classes and write some simple tests instead.  For example to include this in a project using Spark 4.1.1:
 
 ```scala
-"com.holdenkarau" %% "spark-testing-base" % "4.0.0_2.1.2" % "test"
+"com.holdenkarau" %% "spark-testing-base" % "4.1.1_3.1.0" % "test"
 ```
 
 or
@@ -24,7 +24,7 @@ or
 <dependency>
 	<groupId>com.holdenkarau</groupId>
 	<artifactId>spark-testing-base_2.13</artifactId>
-	<version>${spark.version}_2.1.2</version>
+	<version>${spark.version}_3.1.0</version>
 	<scope>test</scope>
 </dependency>
 ```
@@ -70,21 +70,14 @@ arrays and maps too.
 The default SBT testing java options are too small to support running many of the tests due to the need to launch Spark in local mode. To increase the amount of memory in a build.sbt file you can add:
 
 ```scala
-fork in Test := true
-javaOptions ++= Seq("-Xms8G", "-Xmx8G", "-XX:MaxPermSize=4048M", "-XX:+CMSClassUnloadingEnabled")
-```
-
-Note: if your running in JDK17+ PermSize and ClassnloadingEnabled have been removed so it becomes:
-
-```scala
-fork in Test := true
-javaOptions ++= Seq("-Xms8G", "-Xmx8G"),
+Test / fork := true
+javaOptions ++= Seq("-Xms8G", "-Xmx8G")
 ```
 
 If using surefire you can add:
 
 ```
-<argLine>-Xmx2048m -XX:MaxPermSize=2048m</argLine>
+<argLine>-Xmx2048m</argLine>
 ```
 
 Note: the specific memory values are examples only (and the values used to run spark-testing-base's own tests).
@@ -96,7 +89,7 @@ Make sure to disable parallel execution.
 In sbt you can add:
 
 ```scala
-parallelExecution in Test := false
+Test / parallelExecution := false
 ```
 
 In surefire make sure that forkCount is set to 1 and reuseForks is true.
