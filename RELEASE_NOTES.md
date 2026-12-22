@@ -1,4 +1,4 @@
-# Unreleased
+# 3.1.0
 - Drop support for Spark 2.4 and 3.0 - 3.4, the minimum supported version is now Spark 3.5.
   With no `-DsparkVersion` the build now defaults to 3.5.10.
 - Add Spark 3.5.10, 4.0.5, 4.1.4 and 4.3.0 to the cross build.
@@ -30,6 +30,27 @@
 - `assertColumnEquality` now catches rows where only one of the two columns is null.
 - Maps with binary keys now compare equal when their contents are equal, and unordered exact
   comparisons work on Spark 4 `VARIANT` columns (compared by their JSON form).
+- **Generators**: every element in a partition of a generated RDD, DataFrame or Dataset used to be
+  the same value, now each element is generated separately. Property based tests see much more
+  varied data, so they may find new failures. Generators which discard values (`suchThat`) are
+  retried rather than failing, and `minPartitions` can be larger than the number of elements.
+- `assertSmallDataFrameDataEquals` now counts duplicate rows. It used to compare sets of rows, so
+  `[a, a, b]` was equal to `[a, b, b]`; tests that were passing because of this will now fail.
+- DataFrames without any columns can be compared ignoring row order, and maps with NaN keys (or
+  binary inside struct keys) compare equal when their contents are equal.
+- `compareRDDWithOrder` no longer throws when only the result has a partitioner.
+- `sqlContext` in the DataFrame suites always belongs to the suite's `spark` session. With
+  `ConnectEnabled` on Spark 4 it now goes through Spark Connect too.
+- `compareArrays` (Java) supports floating point and boolean arrays.
+- `PerTestSparkContext` calls `beforeAll` of the other traits it is mixed in with.
+- Structured streaming tests stop their query, and input stream tests stop their
+  `StreamingContext` when creating the stream fails.
+- We no longer declare our own (older) versions of netty and zstd. Maven used those instead of the
+  ones Spark needs when `spark-testing-base` was listed before Spark. sbt was not affected.
+- Remove `Utils.startServiceOnPort` and `Utils.isBindCollision` (only the Kafka module used them)
+  along with the `jetty-util` dependency, `EvilSessionTools`, and the `log4j.properties` in the
+  jar, which log4j 2 ignores.
+- Python: `StreamingTestCase.run_func(sort=True)` now sorts, it used to do nothing.
 # 1.5.0
 - Enable `struct` approx equality (recursive calling)
 - Improve `java.math.BigDecimal` tolerance
