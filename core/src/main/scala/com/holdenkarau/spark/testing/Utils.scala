@@ -21,7 +21,6 @@
 package com.holdenkarau.spark.testing
 
 import java.io._
-import java.nio.file.Files
 import java.util.UUID
 
 import scala.reflect.ClassTag
@@ -51,11 +50,20 @@ object Utils {
     }
   }
   /**
-    * Check to see if file is a symbolic link.
+    * Check to see if file is a symbolic link. Paths ending in . or .. count as
+    * links too (Files.isSymbolicLink does not do that), as deleteRecursively
+    * would otherwise delete the contents of the parent directory.
     */
   def isSymlink(file: File): Boolean = {
     if (file == null) throw new NullPointerException("File must not be null")
-    Files.isSymbolicLink(file.toPath)
+    val fileInCanonicalDir = if (file.getParent() == null) {
+      file
+    } else {
+      new File(file.getParentFile().getCanonicalFile(), file.getName())
+    }
+
+    !fileInCanonicalDir.getCanonicalFile().equals(
+      fileInCanonicalDir.getAbsoluteFile())
   }
 
   private def listFilesSafely(file: File): Seq[File] = {
