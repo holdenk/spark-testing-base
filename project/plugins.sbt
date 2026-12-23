@@ -5,8 +5,6 @@ val sparkV: String = sys.props.getOrElse("sparkVersion", "3.5.10")
 def major(v: String): Int = Try(v.takeWhile(_ != '.').toInt).getOrElse(3)
 
 
-addSbtPlugin("com.eed3si9n" % "sbt-assembly" % "2.3.1")
-
 addSbtPlugin("org.scalastyle" %% "scalastyle-sbt-plugin" % "1.0.0")
 
 addSbtPlugin("com.github.sbt" % "sbt-pgp" % "2.3.1")

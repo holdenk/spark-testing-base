@@ -1,5 +1,5 @@
 lazy val root = (project in file("."))
-  .aggregate(core, connectClientShaded)
+  .aggregate(core)
   .settings(noPublishSettings, commonSettings)
 
 //tag::sparkVersion[]
@@ -39,19 +39,6 @@ lazy val core = (project in file("core"))
     publishSettings,
     coreSources,
     coreTestSources,
-    // Use the shaded Connect client jar (see connectClientShaded) rather than a project
-    // dependency: a dependsOn would put the unshaded classes and the raw
-    // spark-connect-client-jvm on the classpath, which clashes with spark-sql on 3.5.
-    Compile / unmanagedJars += Attributed.blank((connectClientShaded / assembly).value),
-    // connectClientShaded is not published, so ship its classes inside our jar.
-    Compile / packageBin / mappings ++= {
-      val shadedJar = (connectClientShaded / assembly).value
-      val dir = target.value / "connect-client-shaded-classes"
-      IO.delete(dir)
-      IO.unzip(shadedJar, dir).toSeq
-        .map(f => f -> IO.relativize(dir, f).get)
-        .filterNot(_._2 == "META-INF/MANIFEST.MF")
-    },
 // Disabled for now because we are not upgrading & it doesn't play nice with Scala 2.12 & 2.13 at the same time.
 //    addCompilerPlugin(scalafixSemanticdb),
      libraryDependencies ++= Seq(
@@ -60,69 +47,19 @@ lazy val core = (project in file("core"))
       "org.apache.spark" %% "spark-sql"         % sparkVersion.value,
       "org.apache.spark" %% "spark-hive"        % sparkVersion.value,
       "org.apache.spark" %% "spark-catalyst"    % sparkVersion.value,
-      "org.apache.spark" %% "spark-mllib"       % sparkVersion.value,
-      // Spark Connect server (starts the gRPC service).
-      "org.apache.spark" %% "spark-connect"     % sparkVersion.value
+      "org.apache.spark" %% "spark-mllib"       % sparkVersion.value
       // Don't pin Spark's own dependencies (netty, zstd, ...) here: Maven prefers
       // our direct dependency over Spark's, so users would get the wrong version.
     ) ++ commonDependencies ++
       {
-        // Client dep only for 4.0+ where the unified SparkSession API
-        // avoids classpath conflicts with spark-sql. On Spark 3.5.x the
-        // client lives in the shaded connectClientShaded jar.
         if (sparkVersion.value >= "4.0.0") {
           Seq(
-            "org.apache.spark" %% "spark-sql-api"            % sparkVersion.value,
-            "org.apache.spark" %% "spark-connect-client-jvm" % sparkVersion.value
+            "org.apache.spark" %% "spark-sql-api" % sparkVersion.value
           )
         } else {
           Seq()
         }
       }
-  )
-
-// Shaded Spark Connect client sub-project.
-// Relocates org.apache.spark.sql.** from spark-connect-client-jvm so it can
-// coexist with spark-sql on the same classpath. This is needed for Spark 3.5
-// where both JARs define org.apache.spark.sql.SparkSession.
-// core consumes the assembly jar directly. Don't set exportJars or make
-// packageBin the assembly here: assembly reads this project's exported
-// products, so that wiring makes assembly depend on itself.
-lazy val connectClientShaded = (project in file("connect-client-shaded"))
-  .settings(
-    name := "spark-testing-connect-shaded",
-    commonSettings,
-    noPublishSettings,
-    // Relocate everything the Connect client brings that could clash with the
-    // classic Spark jars core runs with: the client SparkSession and sql-api
-    // types, the Connect protos (also in the spark-connect server jar, built
-    // against a different grpc relocation) and the client's bundled grpc/guava.
-    assembly / assemblyShadeRules := Seq(
-      ShadeRule.rename("org.apache.spark.sql.**" ->
-        "com.holdenkarau.spark.testing.connect.shaded.@1").inAll,
-      ShadeRule.rename("org.apache.spark.connect.**" ->
-        "com.holdenkarau.spark.testing.connect.shadedproto.@1").inAll,
-      ShadeRule.rename("org.sparkproject.**" ->
-        "com.holdenkarau.spark.testing.connect.shadeddeps.@1").inAll
-    ),
-    // Only keep the bridge and the relocated classes. Everything else the
-    // client needs (spark-common-utils, jackson, ...) is already on core's
-    // classpath at the same Spark version, and core ships this jar's contents,
-    // so unrelocated copies would leak onto users' classpaths.
-    assembly / assemblyMergeStrategy := {
-      case PathList("com", "holdenkarau", _*) => MergeStrategy.first
-      // grpc finds its (relocated) channel and name resolver providers with a ServiceLoader.
-      case PathList("META-INF", "services", name)
-          if name.startsWith("com.holdenkarau.spark.testing.connect.") =>
-        MergeStrategy.filterDistinctLines
-      case _ => MergeStrategy.discard
-    },
-    assembly / assemblyOption := (assembly / assemblyOption).value
-      .withIncludeScala(false),
-    libraryDependencies ++= Seq(
-      "org.apache.spark" %% "spark-connect-client-jvm" % sparkVersion.value
-    ),
-    test / skip := true
   )
 
 val commonSettings = Seq(
@@ -136,10 +73,12 @@ val commonSettings = Seq(
   isSnapshot := sparkTestingVersion.value.contains("SNAPSHOT"),
   version := sparkVersion.value + "_" + sparkTestingVersion.value,
   scalaVersion := {
-    if (sparkVersion.value >= "4.2.0") {
-      "2.13.18"
-    } else if (sparkVersion.value >= "4.1.0") {
+    // sbt requires this to be at least the scala-library version we depend on. Spark 4.1.2+
+    // is built with 2.13.17 but its jackson-module-scala (2.21) needs 2.13.18.
+    if (Set("4.1.0", "4.1.1").contains(sparkVersion.value)) {
       "2.13.17"
+    } else if (sparkVersion.value >= "4.1.0") {
+      "2.13.18"
     } else if (sparkVersion.value >= "4.0.0") {
       "2.13.16"
     } else {
