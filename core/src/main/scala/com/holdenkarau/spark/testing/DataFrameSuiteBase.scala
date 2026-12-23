@@ -89,7 +89,7 @@ trait DataFrameSuiteBase extends TestSuite
     super.afterAll()
     if (!reuseContextIfPossible) {
       // Stop the provider's current session rather than the `spark` lazy val: a mixin
-      // such as ConnectEnabled may have swapped in (and already closed) another session.
+      // may have swapped in (and already closed) another session.
       val session = SparkSessionProvider._sparkSession
       if (session != null) {
         session.stop()
@@ -417,9 +417,8 @@ trait DataFrameSuiteBaseLike extends SparkContextProvider
   }
 
   /**
-   * Compare two DataFrames row by row, in order. The default implementation
-   * uses RDDs so it scales to large DataFrames; Spark Connect overrides this
-   * with a collect based implementation.
+   * Compare two DataFrames row by row, in order. Uses RDDs so it scales to
+   * large DataFrames.
    */
   protected def compareRowsInOrder(expected: DataFrame, result: DataFrame,
                                    options: DataFrameEqualityOptions,

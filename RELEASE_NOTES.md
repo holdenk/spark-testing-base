@@ -3,9 +3,10 @@
   With no `-DsparkVersion` the build now defaults to 3.5.10.
 - Add Spark 3.5.10, 4.0.5, 4.1.4 and 4.3.0 to the cross build.
 - Spark 4.1 / 4.2: fix compiling `StructuredStreamingBase` (`MemoryStream` moved to
-  `org.apache.spark.sql.execution.streaming.runtime` in Spark 4.1). Spark 4.2 builds with Scala 2.13.18.
-- The shaded Spark Connect client classes are now bundled in the `spark-testing-base` jar
-  rather than referenced as a separate (unpublished) artifact.
+  `org.apache.spark.sql.execution.streaming.runtime` in Spark 4.1). Spark 4.1.2+
+  and 4.2 build with Scala 2.13.18.
+- Remove the experimental Spark Connect support (`ConnectEnabled` and the shaded Connect client),
+  along with the `spark-connect` and `spark-connect-client-jvm` dependencies.
 - Remove the `spark-testing-kafka-0_8` module. It was only built for Scala 2.11 (Spark 2), so
   it had not been published for any supported Spark version.
 - DataFrame equality: non-finite values are handled explicitly (ports SPARK-59514). NaN is only
@@ -39,8 +40,7 @@
 - DataFrames without any columns can be compared ignoring row order, and maps with NaN keys (or
   binary inside struct keys) compare equal when their contents are equal.
 - `compareRDDWithOrder` no longer throws when only the result has a partitioner.
-- `sqlContext` in the DataFrame suites always belongs to the suite's `spark` session. With
-  `ConnectEnabled` on Spark 4 it now goes through Spark Connect too.
+- `sqlContext` in the DataFrame suites always belongs to the suite's `spark` session.
 - `compareArrays` (Java) supports floating point and boolean arrays.
 - `PerTestSparkContext` calls `beforeAll` of the other traits it is mixed in with.
 - Structured streaming tests stop their query, and input stream tests stop their
