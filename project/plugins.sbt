@@ -7,7 +7,7 @@ def major(v: String): Int = Try(v.takeWhile(_ != '.').toInt).getOrElse(3)
 
 addSbtPlugin("org.scalastyle" %% "scalastyle-sbt-plugin" % "1.0.0")
 
-addSbtPlugin("com.github.sbt" % "sbt-pgp" % "2.3.1")
+addSbtPlugin("com.github.sbt" % "sbt-pgp" % "2.3.2")
 
 addSbtPlugin("org.scoverage" % "sbt-scoverage" % "2.4.5")
 
