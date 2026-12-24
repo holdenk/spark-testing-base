@@ -1,3 +1,7 @@
+# 3.1.2
+- Only publish against the first release of each Spark minor version (3.5.0, 4.0.0, 4.1.0, 4.2.0
+  and 4.3.0) instead of every point release. If you use a point release such as Spark 4.1.4 depend
+  on `4.1.0_3.1.2`, so `${spark.version}_3.1.2` only works when `spark.version` ends in `.0`.
 # 3.1.0
 - Drop support for Spark 2.4 and 3.0 - 3.4, the minimum supported version is now Spark 3.5.
   With no `-DsparkVersion` the build now defaults to 3.5.10.

@@ -1,15 +1,11 @@
 #!/bin/bash
-# Build, sign and release spark-testing-base for every supported Spark version.
+# Build, sign and release spark-testing-base for every supported Spark minor version.
 # To (re)release only some Spark versions pass them, e.g. after a partial
-# failure: ./mini-cross-build.sh 4.1.0 4.1.1
+# failure: ./mini-cross-build.sh 4.1.0 4.2.0
 set -ex
-spark_versions=(
-  3.5.0 3.5.1 3.5.2 3.5.3 3.5.4 3.5.5 3.5.6 3.5.7 3.5.8 3.5.9 3.5.10
-  4.0.0 4.0.1 4.0.2 4.0.3 4.0.4 4.0.5
-  4.1.0 4.1.1 4.1.2 4.1.3 4.1.4
-  4.2.0 4.2.1
-  4.3.0
-)
+# We only publish against the first release of each Spark minor version, not its point
+# releases. Using the .0 means we never pull in a newer Spark than the user asked for.
+spark_versions=(3.5.0 4.0.0 4.1.0 4.2.0 4.3.0)
 if [ $# -gt 0 ]; then
   spark_versions=("$@")
 fi

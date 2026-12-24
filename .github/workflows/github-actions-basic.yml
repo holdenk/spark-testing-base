@@ -18,6 +18,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The .0 releases are what we publish against, the others check point releases still work.
+          - spark: "3.5.0"
+            java-version: "11"
+            distribution: "temurin"
           - spark: "3.5.10"
             java-version: "11"
             distribution: "temurin"
@@ -25,6 +29,9 @@ jobs:
             java-version: "17"
             distribution: "temurin"
           - spark: "4.0.0"
+            java-version: "17"
+            distribution: "temurin"
+          - spark: "4.1.0"
             java-version: "17"
             distribution: "temurin"
           - spark: "4.1.1"

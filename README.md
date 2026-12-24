@@ -12,10 +12,10 @@ This is not my beautiful code.
 
 ## How?
 
-So you include com.holdenkarau.spark-testing-base [spark_version]_[spark_testing_base_version] (in this case 3.1.0) and extend one of the classes and write some simple tests instead.  For example to include this in a project using Spark 4.1.1:
+So you include com.holdenkarau.spark-testing-base [spark_version]_[spark_testing_base_version] (in this case 3.1.2) and extend one of the classes and write some simple tests instead.  For example to include this in a project using any Spark 4.1.x release:
 
 ```scala
-"com.holdenkarau" %% "spark-testing-base" % "4.1.1_3.1.0" % "test"
+"com.holdenkarau" %% "spark-testing-base" % "4.1.0_3.1.2" % "test"
 ```
 
 or
@@ -24,10 +24,12 @@ or
 <dependency>
 	<groupId>com.holdenkarau</groupId>
 	<artifactId>spark-testing-base_2.13</artifactId>
-	<version>${spark.version}_3.1.0</version>
+	<version>4.1.0_3.1.2</version>
 	<scope>test</scope>
 </dependency>
 ```
+
+Starting with 3.1.2 we only publish against the first release of each Spark minor version (3.5.0, 4.0.0, 4.1.0, 4.2.0 and 4.3.0), so use the `.0` version matching your Spark minor version and keep your own dependency on the Spark point release you want.
 
 How to use it inside your code? have a look at the [wiki](https://github.com/holdenk/spark-testing-base/wiki) page.
 
